@@ -118,14 +118,16 @@ export function SettingsPage(props: {
                   disabled={props.busyKey === 'precise-anchor-correction'}
                   onChange={(enabled) => void props.runAction('precise-anchor-correction', () => setPreciseAnchorCorrectionEnabled(enabled))}
                 />
-                <SettingsToggleRow
-                  icon={<MousePointer aria-hidden="true" />}
-                  title="鼠标输出兼容模式"
-                  description="部分应用只读取鼠标事件，无法接收 Windows Ink 笔输入。开启后改用绝对坐标鼠标事件；压感不可用，重启 AirSlate 后生效。"
-                  checked={props.data.pointerOutput === 'mouse'}
-                  disabled={props.busyKey === 'pointer-output'}
-                  onChange={(enabled) => void props.runAction('pointer-output', () => setPointerOutput(enabled ? 'mouse' : 'pen'))}
-                />
+                {props.data.pointerOutputSupported ? (
+                  <SettingsToggleRow
+                    icon={<MousePointer aria-hidden="true" />}
+                    title="鼠标输出兼容模式"
+                    description="部分应用只读取鼠标事件，无法接收 Windows Ink 笔输入。开启后改用绝对坐标鼠标事件，立即生效；开启期间压感不可用。"
+                    checked={props.data.pointerOutput === 'mouse'}
+                    disabled={props.busyKey === 'pointer-output'}
+                    onChange={(enabled) => void props.runAction('pointer-output', () => setPointerOutput(enabled ? 'mouse' : 'pen'))}
+                  />
+                ) : null}
               </div>
             </section>
             <section className="settings-section">
