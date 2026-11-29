@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- add an optional mouse-output compatibility mode for applications that only read mouse input, with pen pressure unavailable in that mode
+- add an optional Windows mouse-output compatibility mode with immediate switching for applications that only read mouse input, with pen pressure unavailable while enabled
 
 ## 1.8.1 - 2026-11-13
 

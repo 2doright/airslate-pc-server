@@ -1,26 +1,8 @@
-use std::{
-    cell::Cell,
-    sync::{
-        OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
-};
+use std::sync::{Mutex, PoisonError};
 
-use windows::{
-    Win32::{
-        System::LibraryLoader::{GetProcAddress, LoadLibraryA},
-        UI::{
-            Input::KeyboardAndMouse::{
-                MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE,
-                MOUSEEVENTF_VIRTUALDESK,
-            },
-            WindowsAndMessaging::{
-                CreateWindowExW, HWND_MESSAGE, MSG, PM_NOREMOVE, PeekMessageW, WINDOW_EX_STYLE,
-                WS_OVERLAPPED,
-            },
-        },
-    },
-    core::{PCSTR, w},
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE,
+    MOUSEEVENTF_VIRTUALDESK,
 };
 
 use crate::{
@@ -28,215 +10,578 @@ use crate::{
     input_pipeline::{PenInjectionCommand, PenInjectionCommandKind, PenInjector},
 };
 
-use super::shortcut::absolute_mouse_coords;
+use super::shortcut::{absolute_mouse_coords, mouse_input, send_inputs};
 
-type MouseEventFn = unsafe extern "system" fn(u32, i32, i32, u32, usize);
+pub(super) trait MouseBackend: Send + Sync {
+    fn absolute_coords(&self, x: i32, y: i32) -> (i32, i32);
+    fn send_inputs(&self, inputs: &[INPUT]) -> Result<(), AppError>;
+}
 
-thread_local! {
-    static INJECTION_WINDOW: Cell<isize> = const { Cell::new(0) };
+pub(super) struct Win32MouseBackend;
+
+impl MouseBackend for Win32MouseBackend {
+    fn absolute_coords(&self, x: i32, y: i32) -> (i32, i32) {
+        absolute_mouse_coords(x, y)
+    }
+
+    fn send_inputs(&self, inputs: &[INPUT]) -> Result<(), AppError> {
+        send_inputs(inputs)
+    }
 }
 
 /// Mouse fallback for applications that only consume mouse input.
 ///
-/// Some Unity player builds expose a Pen device but drive their drawing surface
-/// exclusively from Mouse.current (or from the legacy Input mouse API). A synthetic
-/// Windows Ink pen never reaches that code path, so this injector emits the absolute
-/// mouse move and left-button stream those players already handle.
-pub(super) struct WindowsMouseInjector {
-    pressed: AtomicBool,
+/// Some applications expose a Pen device but drive their drawing surface exclusively
+/// from mouse events. A synthetic Windows Ink pen never reaches that code path, so
+/// this injector emits atomic absolute mouse move and left-button batches via `SendInput`.
+pub(super) struct WindowsMouseInjector<B: MouseBackend = Win32MouseBackend> {
+    state: Mutex<MouseState>,
+    backend: B,
+}
+
+#[derive(Default)]
+struct MouseState {
+    pressed: bool,
 }
 
 impl WindowsMouseInjector {
     pub(super) fn new() -> Self {
-        Self {
-            pressed: AtomicBool::new(false),
-        }
+        Self::with_backend(Win32MouseBackend)
     }
 }
 
-impl PenInjector for WindowsMouseInjector {
-    fn inject(&self, command: PenInjectionCommand) -> Result<(), AppError> {
-        ensure_injection_window()?;
-
-        let pressed = self.pressed.load(Ordering::Acquire);
-        let (events, next_pressed) = build_events(&command, pressed);
-        self.pressed.store(next_pressed, Ordering::Release);
-
-        for event in events {
-            dispatch(event);
+impl<B: MouseBackend> WindowsMouseInjector<B> {
+    pub(super) fn with_backend(backend: B) -> Self {
+        Self {
+            state: Mutex::new(MouseState::default()),
+            backend,
         }
+    }
 
+    /// Releases the left mouse button best-effort when pressed, without moving the cursor.
+    pub(super) fn cancel_active(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.release_if_pressed(&self.backend);
+    }
+}
+
+impl<B: MouseBackend> Drop for WindowsMouseInjector<B> {
+    fn drop(&mut self) {
+        let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
+        state.release_if_pressed(&self.backend);
+    }
+}
+
+impl<B: MouseBackend> PenInjector for WindowsMouseInjector<B> {
+    fn inject(&self, command: PenInjectionCommand) -> Result<(), AppError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| AppError::StatePoisoned("windows_mouse_injector"))?;
+        state.inject(&command, &self.backend)
+    }
+}
+
+impl MouseState {
+    fn inject(
+        &mut self,
+        command: &PenInjectionCommand,
+        backend: &impl MouseBackend,
+    ) -> Result<(), AppError> {
+        let (inputs, next_pressed) = build_inputs(command, self.pressed, backend);
+        if !inputs.is_empty() {
+            backend.send_inputs(&inputs)?;
+        }
+        self.pressed = next_pressed;
         Ok(())
     }
+
+    fn release_if_pressed(&mut self, backend: &impl MouseBackend) {
+        if self.pressed {
+            let inputs = [left_up_input()];
+            if let Err(error) = backend.send_inputs(&inputs) {
+                tracing::warn!(error = %error, "failed to release Windows mouse button");
+            }
+            self.pressed = false;
+        }
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MouseEvent {
-    Move(i32, i32),
-    LeftDown,
-    LeftUp,
-}
-
-fn build_events(command: &PenInjectionCommand, pressed: bool) -> (Vec<MouseEvent>, bool) {
-    let (x, y) = absolute_mouse_coords(command.x, command.y);
-    let mut events = vec![MouseEvent::Move(x, y)];
-
-    let next_pressed = match command.kind {
+fn build_inputs(
+    command: &PenInjectionCommand,
+    pressed: bool,
+    backend: &impl MouseBackend,
+) -> (Vec<INPUT>, bool) {
+    match command.kind {
         PenInjectionCommandKind::Down => {
-            events.push(MouseEvent::LeftDown);
-            true
+            let (dx, dy) = backend.absolute_coords(command.x, command.y);
+            let mut inputs = vec![absolute_move_input(dx, dy)];
+            if !pressed {
+                inputs.push(left_down_input());
+            }
+            (inputs, true)
         }
         PenInjectionCommandKind::Up => {
-            events.push(MouseEvent::LeftUp);
-            false
+            let (dx, dy) = backend.absolute_coords(command.x, command.y);
+            let mut inputs = vec![absolute_move_input(dx, dy)];
+            if pressed {
+                inputs.push(left_up_input());
+            }
+            (inputs, false)
+        }
+        PenInjectionCommandKind::Update => {
+            let (dx, dy) = backend.absolute_coords(command.x, command.y);
+            let mut inputs = vec![absolute_move_input(dx, dy)];
+            if command.is_contact && !pressed {
+                inputs.push(left_down_input());
+                (inputs, true)
+            } else if !command.is_contact && pressed {
+                inputs.push(left_up_input());
+                (inputs, false)
+            } else {
+                (inputs, pressed)
+            }
         }
         PenInjectionCommandKind::Cancel => {
             if pressed {
-                events.push(MouseEvent::LeftUp);
+                (vec![left_up_input()], false)
+            } else {
+                (Vec::new(), false)
             }
-            false
-        }
-        PenInjectionCommandKind::Update => pressed,
-    };
-
-    (events, next_pressed)
-}
-
-fn ensure_injection_window() -> Result<(), AppError> {
-    INJECTION_WINDOW.with(|slot| {
-        if slot.get() != 0 {
-            return Ok(());
-        }
-
-        // SAFETY: STATIC is a registered system class and HWND_MESSAGE creates a
-        // message-only window owned by this thread.
-        unsafe {
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                w!("STATIC"),
-                w!("AirSlate pointer injection"),
-                WS_OVERLAPPED,
-                0,
-                0,
-                0,
-                0,
-                Some(HWND_MESSAGE),
-                None,
-                None,
-                None,
-            )?;
-
-            let mut message = MSG::default();
-            let _ = PeekMessageW(&mut message, Some(hwnd), 0, 0, PM_NOREMOVE);
-            slot.set(hwnd.0 as isize);
-        }
-
-        Ok(())
-    })
-}
-
-fn dispatch(event: MouseEvent) {
-    // SAFETY: every flag and coordinate is a valid mouse_event parameter.
-    unsafe {
-        let send = mouse_event_fn();
-        match event {
-            MouseEvent::Move(x, y) => {
-                send(
-                    (MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK).0,
-                    x,
-                    y,
-                    0,
-                    0,
-                );
-            }
-            MouseEvent::LeftDown => send(MOUSEEVENTF_LEFTDOWN.0, 0, 0, 0, 0),
-            MouseEvent::LeftUp => send(MOUSEEVENTF_LEFTUP.0, 0, 0, 0, 0),
         }
     }
 }
 
-fn mouse_event_fn() -> MouseEventFn {
-    // Resolve the export explicitly: the generated import binding silently drops
-    // events on some Windows builds, while the exported function still injects.
-    static FUNCTION: OnceLock<MouseEventFn> = OnceLock::new();
-    *FUNCTION.get_or_init(|| {
-        // SAFETY: user32.dll is loaded for the process lifetime and mouse_event is a
-        // documented export with the resolved signature.
-        unsafe {
-            let library = LoadLibraryA(PCSTR(b"user32.dll\0".as_ptr()))
-                .expect("user32.dll should always load");
-            let address = GetProcAddress(library, PCSTR(b"mouse_event\0".as_ptr()))
-                .expect("user32.dll should export mouse_event");
-            std::mem::transmute(address)
-        }
-    })
+fn absolute_move_input(dx: i32, dy: i32) -> INPUT {
+    mouse_input(
+        dx,
+        dy,
+        0,
+        MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+    )
+}
+
+fn left_down_input() -> INPUT {
+    mouse_input(0, 0, 0, MOUSEEVENTF_LEFTDOWN)
+}
+
+fn left_up_input() -> INPUT {
+    mouse_input(0, 0, 0, MOUSEEVENTF_LEFTUP)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT_MOUSE, MOUSE_EVENT_FLAGS};
+
     use super::*;
 
-    fn command(kind: PenInjectionCommandKind) -> PenInjectionCommand {
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct RecordedMouseInput {
+        dx: i32,
+        dy: i32,
+        flags: MOUSE_EVENT_FLAGS,
+    }
+
+    #[derive(Clone, Default)]
+    struct FakeMouseBackend {
+        batches: Arc<Mutex<Vec<Vec<RecordedMouseInput>>>>,
+        fail_next: Arc<AtomicBool>,
+    }
+
+    impl FakeMouseBackend {
+        fn recorded_batches(&self) -> Vec<Vec<RecordedMouseInput>> {
+            self.batches
+                .lock()
+                .expect("batches lock should succeed")
+                .clone()
+        }
+
+        fn set_fail_next(&self, fail: bool) {
+            self.fail_next.store(fail, Ordering::Release);
+        }
+    }
+
+    impl MouseBackend for FakeMouseBackend {
+        fn absolute_coords(&self, x: i32, y: i32) -> (i32, i32) {
+            (x, y)
+        }
+
+        fn send_inputs(&self, inputs: &[INPUT]) -> Result<(), AppError> {
+            if self.fail_next.swap(false, Ordering::AcqRel) {
+                let error = std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "simulated SendInput failure",
+                );
+                return Err(AppError::Io(error));
+            }
+
+            let recorded = inputs
+                .iter()
+                .map(|input| {
+                    assert_eq!(input.r#type, INPUT_MOUSE);
+                    // SAFETY: asserted `input.r#type == INPUT_MOUSE` above.
+                    let mi = unsafe { input.Anonymous.mi };
+                    RecordedMouseInput {
+                        dx: mi.dx,
+                        dy: mi.dy,
+                        flags: mi.dwFlags,
+                    }
+                })
+                .collect();
+
+            self.batches
+                .lock()
+                .expect("batches lock should succeed")
+                .push(recorded);
+            Ok(())
+        }
+    }
+
+    fn abs_move_flags() -> MOUSE_EVENT_FLAGS {
+        MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK
+    }
+
+    fn command(
+        kind: PenInjectionCommandKind,
+        x: i32,
+        y: i32,
+        is_contact: bool,
+    ) -> PenInjectionCommand {
         PenInjectionCommand {
-            x: 1280,
-            y: 800,
+            x,
+            y,
             tablet_x: 16_000,
             tablet_y: 10_000,
             kind,
-            in_range: true,
-            is_contact: matches!(
-                kind,
-                PenInjectionCommandKind::Down | PenInjectionCommandKind::Update
-            ),
-            pressure: 512,
+            in_range: !matches!(kind, PenInjectionCommandKind::Cancel),
+            is_contact,
+            pressure: if is_contact { 512 } else { 0 },
             tilt_x: 0,
             tilt_y: 0,
         }
     }
 
     #[test]
-    fn down_moves_then_presses_left_button() {
-        let (events, pressed) = build_events(&command(PenInjectionCommandKind::Down), false);
+    fn down_moves_then_presses_left_button_once() {
+        let backend = FakeMouseBackend::default();
+        let injector = WindowsMouseInjector::with_backend(backend.clone());
 
-        assert_eq!(events.len(), 2);
-        assert!(matches!(events[0], MouseEvent::Move(_, _)));
-        assert_eq!(events[1], MouseEvent::LeftDown);
-        assert!(pressed);
+        injector
+            .inject(command(PenInjectionCommandKind::Down, 100, 200, true))
+            .expect("first down should succeed");
+        injector
+            .inject(command(PenInjectionCommandKind::Down, 120, 220, true))
+            .expect("duplicate down should succeed");
+
+        assert_eq!(
+            backend.recorded_batches(),
+            vec![
+                vec![
+                    RecordedMouseInput {
+                        dx: 100,
+                        dy: 200,
+                        flags: abs_move_flags(),
+                    },
+                    RecordedMouseInput {
+                        dx: 0,
+                        dy: 0,
+                        flags: MOUSEEVENTF_LEFTDOWN,
+                    },
+                ],
+                vec![RecordedMouseInput {
+                    dx: 120,
+                    dy: 220,
+                    flags: abs_move_flags(),
+                }],
+            ]
+        );
     }
 
     #[test]
-    fn up_moves_then_releases_left_button() {
-        let (events, pressed) = build_events(&command(PenInjectionCommandKind::Up), true);
+    fn up_moves_then_releases_only_when_pressed() {
+        let backend = FakeMouseBackend::default();
+        let injector = WindowsMouseInjector::with_backend(backend.clone());
 
-        assert_eq!(events.len(), 2);
-        assert!(matches!(events[0], MouseEvent::Move(_, _)));
-        assert_eq!(events[1], MouseEvent::LeftUp);
-        assert!(!pressed);
+        injector
+            .inject(command(PenInjectionCommandKind::Up, 50, 60, false))
+            .expect("stray up should succeed");
+        injector
+            .inject(command(PenInjectionCommandKind::Down, 100, 200, true))
+            .expect("down should succeed");
+        injector
+            .inject(command(PenInjectionCommandKind::Up, 150, 250, false))
+            .expect("up after down should succeed");
+
+        assert_eq!(
+            backend.recorded_batches(),
+            vec![
+                vec![RecordedMouseInput {
+                    dx: 50,
+                    dy: 60,
+                    flags: abs_move_flags(),
+                }],
+                vec![
+                    RecordedMouseInput {
+                        dx: 100,
+                        dy: 200,
+                        flags: abs_move_flags(),
+                    },
+                    RecordedMouseInput {
+                        dx: 0,
+                        dy: 0,
+                        flags: MOUSEEVENTF_LEFTDOWN,
+                    },
+                ],
+                vec![
+                    RecordedMouseInput {
+                        dx: 150,
+                        dy: 250,
+                        flags: abs_move_flags(),
+                    },
+                    RecordedMouseInput {
+                        dx: 0,
+                        dy: 0,
+                        flags: MOUSEEVENTF_LEFTUP,
+                    },
+                ],
+            ]
+        );
     }
 
     #[test]
-    fn update_never_changes_the_button_state() {
-        let (pressed_events, pressed) =
-            build_events(&command(PenInjectionCommandKind::Update), true);
-        let (hover_events, hover_pressed) =
-            build_events(&command(PenInjectionCommandKind::Update), false);
+    fn update_reconciles_button_state_after_lost_down_or_up() {
+        let backend = FakeMouseBackend::default();
+        let injector = WindowsMouseInjector::with_backend(backend.clone());
 
-        assert_eq!(pressed_events.len(), 1);
-        assert_eq!(hover_events.len(), 1);
-        assert!(pressed);
-        assert!(!hover_pressed);
+        // Hover while not pressed -> move only.
+        injector
+            .inject(command(PenInjectionCommandKind::Update, 10, 20, false))
+            .expect("hover update should succeed");
+        // Lost Down packet -> contact Update presses left button.
+        injector
+            .inject(command(PenInjectionCommandKind::Update, 30, 40, true))
+            .expect("contact update after lost down should succeed");
+        // Continuing contact -> move only.
+        injector
+            .inject(command(PenInjectionCommandKind::Update, 50, 60, true))
+            .expect("continuing contact update should succeed");
+        // Lost Up packet -> hover Update releases left button.
+        injector
+            .inject(command(PenInjectionCommandKind::Update, 70, 80, false))
+            .expect("hover update after lost up should succeed");
+
+        assert_eq!(
+            backend.recorded_batches(),
+            vec![
+                vec![RecordedMouseInput {
+                    dx: 10,
+                    dy: 20,
+                    flags: abs_move_flags(),
+                }],
+                vec![
+                    RecordedMouseInput {
+                        dx: 30,
+                        dy: 40,
+                        flags: abs_move_flags(),
+                    },
+                    RecordedMouseInput {
+                        dx: 0,
+                        dy: 0,
+                        flags: MOUSEEVENTF_LEFTDOWN,
+                    },
+                ],
+                vec![RecordedMouseInput {
+                    dx: 50,
+                    dy: 60,
+                    flags: abs_move_flags(),
+                }],
+                vec![
+                    RecordedMouseInput {
+                        dx: 70,
+                        dy: 80,
+                        flags: abs_move_flags(),
+                    },
+                    RecordedMouseInput {
+                        dx: 0,
+                        dy: 0,
+                        flags: MOUSEEVENTF_LEFTUP,
+                    },
+                ],
+            ]
+        );
     }
 
     #[test]
-    fn cancel_releases_only_when_the_button_is_down() {
-        let (pressed_events, pressed) =
-            build_events(&command(PenInjectionCommandKind::Cancel), true);
-        let (hover_events, hover_pressed) =
-            build_events(&command(PenInjectionCommandKind::Cancel), false);
+    fn cancel_releases_only_left_button_without_moving_and_ignores_hover_cancel() {
+        let backend = FakeMouseBackend::default();
+        let injector = WindowsMouseInjector::with_backend(backend.clone());
 
-        assert_eq!(pressed_events.len(), 2);
-        assert_eq!(hover_events.len(), 1);
-        assert!(!pressed);
-        assert!(!hover_pressed);
+        // Cancel while hovering emits nothing at all.
+        injector
+            .inject(command(PenInjectionCommandKind::Cancel, 999, 999, false))
+            .expect("hover cancel should succeed");
+        assert!(backend.recorded_batches().is_empty());
+
+        // Cancel while pressed emits LeftUp only (no cursor jump).
+        injector
+            .inject(command(PenInjectionCommandKind::Down, 100, 200, true))
+            .expect("down should succeed");
+        injector
+            .inject(command(PenInjectionCommandKind::Cancel, 999, 999, false))
+            .expect("pressed cancel should succeed");
+
+        assert_eq!(
+            backend.recorded_batches(),
+            vec![
+                vec![
+                    RecordedMouseInput {
+                        dx: 100,
+                        dy: 200,
+                        flags: abs_move_flags(),
+                    },
+                    RecordedMouseInput {
+                        dx: 0,
+                        dy: 0,
+                        flags: MOUSEEVENTF_LEFTDOWN,
+                    },
+                ],
+                vec![RecordedMouseInput {
+                    dx: 0,
+                    dy: 0,
+                    flags: MOUSEEVENTF_LEFTUP,
+                }],
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_injection_does_not_commit_state_transition() {
+        let backend = FakeMouseBackend::default();
+        let injector = WindowsMouseInjector::with_backend(backend.clone());
+
+        // Down fails -> pressed remains false, so next Down still sends LeftDown.
+        backend.set_fail_next(true);
+        let failed_down = command(PenInjectionCommandKind::Down, 10, 20, true);
+        assert!(injector.inject(failed_down).is_err());
+        injector
+            .inject(command(PenInjectionCommandKind::Down, 30, 40, true))
+            .expect("retry down should succeed");
+
+        // Up fails -> pressed remains true, so next Up still sends LeftUp.
+        backend.set_fail_next(true);
+        let failed_up = command(PenInjectionCommandKind::Up, 50, 60, false);
+        assert!(injector.inject(failed_up).is_err());
+        injector
+            .inject(command(PenInjectionCommandKind::Up, 70, 80, false))
+            .expect("retry up should succeed");
+
+        assert_eq!(
+            backend.recorded_batches(),
+            vec![
+                vec![
+                    RecordedMouseInput {
+                        dx: 30,
+                        dy: 40,
+                        flags: abs_move_flags(),
+                    },
+                    RecordedMouseInput {
+                        dx: 0,
+                        dy: 0,
+                        flags: MOUSEEVENTF_LEFTDOWN,
+                    },
+                ],
+                vec![
+                    RecordedMouseInput {
+                        dx: 70,
+                        dy: 80,
+                        flags: abs_move_flags(),
+                    },
+                    RecordedMouseInput {
+                        dx: 0,
+                        dy: 0,
+                        flags: MOUSEEVENTF_LEFTUP,
+                    },
+                ],
+            ]
+        );
+    }
+
+    #[test]
+    fn drop_releases_pressed_button_best_effort_and_is_noop_when_idle() {
+        let idle_backend = FakeMouseBackend::default();
+        {
+            let _injector = WindowsMouseInjector::with_backend(idle_backend.clone());
+        }
+        assert!(idle_backend.recorded_batches().is_empty());
+
+        let pressed_backend = FakeMouseBackend::default();
+        {
+            let injector = WindowsMouseInjector::with_backend(pressed_backend.clone());
+            injector
+                .inject(command(PenInjectionCommandKind::Down, 100, 200, true))
+                .expect("down should succeed");
+        }
+        assert_eq!(
+            pressed_backend.recorded_batches(),
+            vec![
+                vec![
+                    RecordedMouseInput {
+                        dx: 100,
+                        dy: 200,
+                        flags: abs_move_flags(),
+                    },
+                    RecordedMouseInput {
+                        dx: 0,
+                        dy: 0,
+                        flags: MOUSEEVENTF_LEFTDOWN,
+                    },
+                ],
+                vec![RecordedMouseInput {
+                    dx: 0,
+                    dy: 0,
+                    flags: MOUSEEVENTF_LEFTUP,
+                }],
+            ]
+        );
+    }
+
+    #[test]
+    fn cancel_active_releases_once_without_duplicate_on_drop() {
+        let backend = FakeMouseBackend::default();
+        {
+            let injector = WindowsMouseInjector::with_backend(backend.clone());
+            injector
+                .inject(command(PenInjectionCommandKind::Down, 100, 200, true))
+                .expect("down should succeed");
+            injector.cancel_active();
+        }
+
+        assert_eq!(
+            backend.recorded_batches(),
+            vec![
+                vec![
+                    RecordedMouseInput {
+                        dx: 100,
+                        dy: 200,
+                        flags: abs_move_flags(),
+                    },
+                    RecordedMouseInput {
+                        dx: 0,
+                        dy: 0,
+                        flags: MOUSEEVENTF_LEFTDOWN,
+                    },
+                ],
+                vec![RecordedMouseInput {
+                    dx: 0,
+                    dy: 0,
+                    flags: MOUSEEVENTF_LEFTUP,
+                }],
+            ]
+        );
     }
 }

@@ -147,6 +147,27 @@ pub enum PointerOutput {
     Mouse,
 }
 
+impl PointerOutput {
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Pen => 0,
+            Self::Mouse => 1,
+        }
+    }
+}
+
+impl TryFrom<u8> for PointerOutput {
+    type Error = String;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::Pen),
+            1 => Ok(Self::Mouse),
+            _ => Err(format!("笔输入输出模式编码无效：{value}")),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum HoverMovePolicy {
@@ -514,6 +535,15 @@ mod tests {
     fn pointer_output_defaults_to_pen_and_round_trips() {
         let defaults = Config::default();
         assert_eq!(defaults.pointer_output, PointerOutput::Pen);
+        assert_eq!(
+            PointerOutput::try_from(PointerOutput::Pen.as_u8()),
+            Ok(PointerOutput::Pen)
+        );
+        assert_eq!(
+            PointerOutput::try_from(PointerOutput::Mouse.as_u8()),
+            Ok(PointerOutput::Mouse)
+        );
+        assert!(PointerOutput::try_from(2).is_err());
 
         let mut configured = defaults;
         configured.pointer_output = PointerOutput::Mouse;

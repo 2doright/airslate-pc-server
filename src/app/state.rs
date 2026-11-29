@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{
-    config::{Config, HoverMovePolicy, PressureCurve, UsbInterface},
+    config::{Config, HoverMovePolicy, PointerOutput, PressureCurve, UsbInterface},
     error::AppError,
     session::SharedSessionService,
     shortcut::{
@@ -29,6 +29,7 @@ pub struct InputProcessingSettings {
     pub hover_move_policy: AtomicU8,
     pub preempt_previous_stroke: AtomicBool,
     pub precise_anchor_correction_enabled: AtomicBool,
+    pub pointer_output: AtomicU8,
 }
 
 impl InputProcessingSettings {
@@ -43,7 +44,18 @@ impl InputProcessingSettings {
             precise_anchor_correction_enabled: AtomicBool::new(
                 config.precise_anchor_correction_enabled,
             ),
+            pointer_output: AtomicU8::new(config.pointer_output.as_u8()),
         }
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn pointer_output(&self) -> PointerOutput {
+        PointerOutput::try_from(self.pointer_output.load(Ordering::Acquire))
+            .expect("runtime pointer output should be a valid mode")
+    }
+
+    pub fn set_pointer_output(&self, output: PointerOutput) {
+        self.pointer_output.store(output.as_u8(), Ordering::Release);
     }
 }
 
@@ -286,6 +298,45 @@ mod tests {
             !Config::load(&config_path)
                 .expect("saved config should load")
                 .wired_connection_enabled
+        );
+
+        let _ = fs::remove_file(config_path);
+    }
+
+    #[test]
+    fn set_pointer_output_persists_and_updates_runtime_settings() {
+        let config_path = test_config_path("pointer_output_round_trip");
+        let runtime = AppRuntime::new(
+            config_path.clone(),
+            Config::default(),
+            test_workspace(),
+            SessionService::shared(),
+        );
+        assert_eq!(
+            runtime.input_processing_settings().pointer_output(),
+            PointerOutput::Pen
+        );
+
+        runtime
+            .set_pointer_output(PointerOutput::Mouse)
+            .expect("pointer output should persist");
+        assert_eq!(
+            runtime.input_processing_settings().pointer_output(),
+            PointerOutput::Mouse
+        );
+        assert_eq!(
+            Config::load(&config_path)
+                .expect("saved config should load")
+                .pointer_output,
+            PointerOutput::Mouse
+        );
+
+        runtime
+            .set_pointer_output(PointerOutput::Pen)
+            .expect("pointer output switch back should persist");
+        assert_eq!(
+            runtime.input_processing_settings().pointer_output(),
+            PointerOutput::Pen
         );
 
         let _ = fs::remove_file(config_path);
@@ -729,14 +780,16 @@ impl AppRuntime {
         Ok(())
     }
 
-    pub fn set_pointer_output(&self, output: crate::config::PointerOutput) -> Result<(), AppError> {
+    pub fn set_pointer_output(&self, output: PointerOutput) -> Result<(), AppError> {
         let mut config = self
             .config
             .lock()
             .map_err(|_| AppError::StatePoisoned("config"))?;
         config.pointer_output = output;
         config.normalize();
-        config.save(&self.config_path)
+        config.save(&self.config_path)?;
+        self.input_processing_settings.set_pointer_output(output);
+        Ok(())
     }
 
     pub fn set_precise_anchor_correction_enabled(&self, enabled: bool) -> Result<(), AppError> {

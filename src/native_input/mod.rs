@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::{
-    config::PointerOutput, error::AppError, input_pipeline::PenInjector,
+    app::state::SharedInputProcessingSettings, error::AppError, input_pipeline::PenInjector,
     shortcut::ShortcutExecutor, workspace::WorkspaceService,
 };
 
@@ -21,9 +21,19 @@ use windows as platform;
 
 pub fn create_pen_injector(
     workspace: &WorkspaceService,
-    output: PointerOutput,
+    input_processing_settings: SharedInputProcessingSettings,
 ) -> Result<Arc<dyn PenInjector>, AppError> {
-    platform::create_pen_injector(workspace, output)
+    #[cfg(windows)]
+    {
+        let _ = workspace;
+        windows::create_pen_injector(input_processing_settings)
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = input_processing_settings;
+        platform::create_pen_injector(workspace)
+    }
 }
 
 pub fn create_shortcut_executor(workspace: &WorkspaceService) -> Arc<dyn ShortcutExecutor> {

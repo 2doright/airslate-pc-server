@@ -18,6 +18,8 @@ use crate::{
     shortcut::{KeyCode, MouseButton, ShortcutCommand, ShortcutExecutor},
 };
 
+const ABSOLUTE_MOUSE_COORD_MAX: i64 = 65_535;
+
 pub(super) struct WindowsShortcutExecutor;
 
 impl WindowsShortcutExecutor {
@@ -41,14 +43,22 @@ impl ShortcutExecutor for WindowsShortcutExecutor {
             ShortcutCommand::ClickAt { button, x, y } => build_click_at_inputs(button, x, y),
         };
 
-        // SAFETY: `inputs` is an initialized contiguous slice and the element size matches INPUT.
-        let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
-        if sent != inputs.len() as u32 {
-            return Err(AppError::Io(std::io::Error::last_os_error()));
-        }
-
-        Ok(())
+        send_inputs(&inputs)
     }
+}
+
+pub(super) fn send_inputs(inputs: &[INPUT]) -> Result<(), AppError> {
+    if inputs.is_empty() {
+        return Ok(());
+    }
+
+    // SAFETY: `inputs` is an initialized contiguous slice and the element size matches INPUT.
+    let sent = unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
+    if sent != inputs.len() as u32 {
+        return Err(AppError::Io(std::io::Error::last_os_error()));
+    }
+
+    Ok(())
 }
 
 fn build_chord_inputs(keys: &[KeyCode]) -> Vec<INPUT> {
@@ -148,8 +158,23 @@ pub(super) fn absolute_mouse_coords(x: i32, y: i32) -> (i32, i32) {
     // SAFETY: GetSystemMetrics only reads process-wide system metrics and receives valid constants.
     let height = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) }.max(1);
 
-    let normalized_x = (((x - left) as i64) * 65_535 / i64::from(width - 1).max(1)) as i32;
-    let normalized_y = (((y - top) as i64) * 65_535 / i64::from(height - 1).max(1)) as i32;
+    normalize_absolute_mouse_coords(x, y, left, top, width, height)
+}
+
+fn normalize_absolute_mouse_coords(
+    x: i32,
+    y: i32,
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+) -> (i32, i32) {
+    let width_span = i64::from(width.max(1) - 1).max(1);
+    let height_span = i64::from(height.max(1) - 1).max(1);
+    let normalized_x = ((i64::from(x) - i64::from(left)) * ABSOLUTE_MOUSE_COORD_MAX / width_span)
+        .clamp(0, ABSOLUTE_MOUSE_COORD_MAX) as i32;
+    let normalized_y = ((i64::from(y) - i64::from(top)) * ABSOLUTE_MOUSE_COORD_MAX / height_span)
+        .clamp(0, ABSOLUTE_MOUSE_COORD_MAX) as i32;
     (normalized_x, normalized_y)
 }
 
@@ -218,5 +243,41 @@ mod tests {
             assert_eq!(inputs[1].Anonymous.mi.dwFlags, MOUSEEVENTF_RIGHTDOWN);
             assert_eq!(inputs[2].Anonymous.mi.dwFlags, MOUSEEVENTF_RIGHTUP);
         }
+    }
+
+    #[test]
+    fn absolute_mouse_coords_clamps_out_of_bounds_values() {
+        let map = |x, y| normalize_absolute_mouse_coords(x, y, 0, 0, 1920, 1080);
+
+        assert_eq!(map(0, 0), (0, 0));
+        assert_eq!(map(1919, 1079), (65_535, 65_535));
+        assert_eq!(map(-120, -45), (0, 0));
+        assert_eq!(map(2500, 1400), (65_535, 65_535));
+    }
+
+    #[test]
+    fn absolute_mouse_coords_handles_negative_virtual_screen_origin() {
+        let left = -2560;
+        let top = -360;
+        let width = 4480;
+        let height = 1440;
+        let map = |x, y| normalize_absolute_mouse_coords(x, y, left, top, width, height);
+        let expected_x = (2560_i64 * 65_535 / 4479) as i32;
+        let expected_y = (360_i64 * 65_535 / 1439) as i32;
+
+        assert_eq!(map(left, top), (0, 0));
+        assert_eq!(map(1919, 1079), (65_535, 65_535));
+        assert_eq!(map(0, 0), (expected_x, expected_y));
+        assert_eq!(map(-3000, -500), (0, 0));
+        assert_eq!(map(3000, 2000), (65_535, 65_535));
+    }
+
+    #[test]
+    fn absolute_mouse_coords_handles_degenerate_extent() {
+        let map = |x, y| normalize_absolute_mouse_coords(x, y, 0, 0, 1, 1);
+
+        assert_eq!(map(0, 0), (0, 0));
+        assert_eq!(map(1, 1), (65_535, 65_535));
+        assert_eq!(map(-5, -5), (0, 0));
     }
 }
