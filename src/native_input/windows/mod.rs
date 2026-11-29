@@ -407,7 +407,13 @@ mod tests {
 
         settings.set_pointer_output(PointerOutput::Mouse);
         injector
-            .inject(command(PenInjectionCommandKind::Update, 110, 210, true, true))
+            .inject(command(
+                PenInjectionCommandKind::Update,
+                110,
+                210,
+                true,
+                true,
+            ))
             .expect("mouse update after switch");
 
         assert_eq!(
@@ -432,7 +438,13 @@ mod tests {
 
         settings.set_pointer_output(PointerOutput::Mouse);
         injector
-            .inject(command(PenInjectionCommandKind::Update, 50, 60, true, false))
+            .inject(command(
+                PenInjectionCommandKind::Update,
+                50,
+                60,
+                true,
+                false,
+            ))
             .expect("mouse hover after idle switch");
 
         assert_eq!(
@@ -460,7 +472,13 @@ mod tests {
 
         settings.set_pointer_output(PointerOutput::Pen);
         injector
-            .inject(command(PenInjectionCommandKind::Cancel, 10, 20, false, false))
+            .inject(command(
+                PenInjectionCommandKind::Cancel,
+                10,
+                20,
+                false,
+                false,
+            ))
             .expect("cancel during mouse-to-pen switch");
 
         assert_eq!(
