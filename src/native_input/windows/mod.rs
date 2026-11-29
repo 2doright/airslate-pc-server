@@ -125,7 +125,10 @@ impl<F: PointerBackendFactory> WindowsPointerInjector<F> {
 
 impl<F: PointerBackendFactory> Drop for WindowsPointerInjector<F> {
     fn drop(&mut self) {
-        let backend = self.backend.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let backend = self
+            .backend
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
         if let ActivePointerBackend::Pen { injector, active } = backend
             && let Some(ctx) = active.take()
             && let Err(error) = injector.inject(ctx.into_cancel_command())

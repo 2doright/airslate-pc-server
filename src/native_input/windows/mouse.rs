@@ -51,7 +51,7 @@ impl WindowsMouseInjector {
 }
 
 impl<B: MouseBackend> WindowsMouseInjector<B> {
-    pub(super) fn with_backend(backend: B) -> Self {
+    fn with_backend(backend: B) -> Self {
         Self {
             state: Mutex::new(MouseState::default()),
             backend,
