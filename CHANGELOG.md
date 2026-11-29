@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- add an optional Windows mouse-output compatibility mode with immediate switching for applications that only read mouse input, with pen pressure unavailable while enabled
+
 ## 1.8.1 - 2026-11-13
 
 - prevent repeated launches from leaving background instances that interfere with connections

@@ -9,7 +9,9 @@ use super::dto::{
 use super::local_ip::lan_ipv4_values;
 use crate::{
     app::AppContext,
-    config::{HoverMovePolicy, PressureCurve, PressureCurveControlPoint, UsbInterface},
+    config::{
+        HoverMovePolicy, PointerOutput, PressureCurve, PressureCurveControlPoint, UsbInterface,
+    },
     error::AppError,
     shortcut::{KeyCode, RadialInnerBindings, SpecialAction},
 };
@@ -234,6 +236,15 @@ pub fn set_precise_anchor_correction_enabled(
 }
 
 #[tauri::command]
+pub fn set_pointer_output(state: State<'_, AppContext>, output: String) -> Result<(), String> {
+    let output = parse_pointer_output(&output)?;
+    state
+        .runtime
+        .set_pointer_output(output)
+        .map_err(error_message)
+}
+
+#[tauri::command]
 pub fn set_usb_interface(state: State<'_, AppContext>, interface: String) -> Result<(), String> {
     let interface = UsbInterface::parse(&interface)
         .map_err(|error| format!("USB 设备接口格式无效：{error}"))?;
@@ -437,6 +448,36 @@ fn set_autostart_enabled(app: &AppHandle, enabled: bool) -> Result<(), String> {
     }
 }
 
+fn parse_pointer_output(output: &str) -> Result<PointerOutput, String> {
+    let parsed = match output {
+        "pen" => PointerOutput::Pen,
+        "mouse" => PointerOutput::Mouse,
+        _ => return Err(format!("未知的笔输入输出模式：{output}")),
+    };
+    #[cfg(not(windows))]
+    if parsed == PointerOutput::Mouse {
+        return Err("鼠标输出兼容模式仅支持 Windows 平台".to_string());
+    }
+    Ok(parsed)
+}
+
 fn error_message(error: AppError) -> String {
     error.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_pointer_output_accepts_pen_and_enforces_platform_support_for_mouse() {
+        assert_eq!(parse_pointer_output("pen"), Ok(PointerOutput::Pen));
+        assert!(parse_pointer_output("invalid").is_err());
+
+        #[cfg(windows)]
+        assert_eq!(parse_pointer_output("mouse"), Ok(PointerOutput::Mouse));
+
+        #[cfg(not(windows))]
+        assert!(parse_pointer_output("mouse").is_err());
+    }
 }

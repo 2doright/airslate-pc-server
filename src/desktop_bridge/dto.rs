@@ -29,6 +29,8 @@ pub struct AppBootstrapDto {
     pub hover_move_policy: u8,
     pub preempt_previous_stroke: bool,
     pub precise_anchor_correction_enabled: bool,
+    pub pointer_output: crate::config::PointerOutput,
+    pub pointer_output_supported: bool,
     pub wired_connection_enabled: bool,
     pub usb_interface: String,
     pub ipv4_values: Vec<String>,
@@ -200,6 +202,8 @@ pub fn app_bootstrap(
         hover_move_policy: config.hover_move_policy.level(),
         preempt_previous_stroke: config.preempt_previous_stroke,
         precise_anchor_correction_enabled: config.precise_anchor_correction_enabled,
+        pointer_output: config.pointer_output,
+        pointer_output_supported: cfg!(windows),
         wired_connection_enabled: config.wired_connection_enabled,
         usb_interface: config.usb_interface.to_string(),
         ipv4_values: lan_ipv4_values(),
@@ -682,6 +686,56 @@ mod tests {
         assert_eq!(
             profile.action_for(BindingId::StylusTrigger(StylusTrigger::FourTap)),
             ShortcutAction::Advanced(AdvancedAction::ReleaseActiveKeys)
+        );
+    }
+
+    #[test]
+    fn bootstrap_dto_exposes_platform_pointer_output_support_in_camel_case() {
+        let workspace = WorkspaceService::from_snapshot(crate::workspace::WorkspaceSnapshot {
+            monitors: vec![crate::workspace::MonitorInfo {
+                id: crate::workspace::MonitorId::new("monitor-1".to_string()),
+                device_name: "DISPLAY1".to_string(),
+                is_primary: true,
+                pixel_width: 1920,
+                pixel_height: 1080,
+                virtual_left: 0,
+                virtual_top: 0,
+                virtual_right: 1920,
+                virtual_bottom: 1080,
+            }],
+            active_monitor_id: Some(crate::workspace::MonitorId::new("monitor-1".to_string())),
+            active_workspace: Some(crate::workspace::ActiveWorkspace {
+                monitor: crate::workspace::MonitorInfo {
+                    id: crate::workspace::MonitorId::new("monitor-1".to_string()),
+                    device_name: "DISPLAY1".to_string(),
+                    is_primary: true,
+                    pixel_width: 1920,
+                    pixel_height: 1080,
+                    virtual_left: 0,
+                    virtual_top: 0,
+                    virtual_right: 1920,
+                    virtual_bottom: 1080,
+                },
+            }),
+        });
+        let runtime = AppRuntime::new(
+            std::path::PathBuf::from("test-config.toml"),
+            crate::config::Config::default(),
+            workspace,
+            crate::session::SessionService::shared(),
+        );
+        let dto = app_bootstrap(
+            &runtime,
+            "test-config.toml",
+            crate::usb_accessory::UsbStatusBus::shared(true).snapshot(),
+        )
+        .expect("bootstrap dto should build");
+
+        assert_eq!(dto.pointer_output_supported, cfg!(windows));
+        let json = serde_json::to_value(&dto).expect("bootstrap dto should serialize");
+        assert_eq!(
+            json.get("pointerOutputSupported"),
+            Some(&serde_json::Value::Bool(cfg!(windows)))
         );
     }
 }
