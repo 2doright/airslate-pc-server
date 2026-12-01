@@ -35,14 +35,19 @@ macOS 的 TCC（隐私权限数据库）按代码签名的 designated requiremen
 需要 OpenSSL 3（Linux、macOS 或 Windows 的 Git Bash 均可，不需要 Mac）。
 
 ```bash
-bash scripts/macos/create-release-signing-identity.sh <仓库外的新目录>
-gh secret set MACOS_SIGNING_P12 < <目录>/release-signing.p12.base64
-gh secret set MACOS_SIGNING_P12_PASSWORD < <目录>/p12-password.txt
+bash scripts/macos/create-release-signing-identity.sh
 git add assets/macos/release-signing.pem
 ```
 
+在 GitHub「Settings → Secrets and variables → Actions → New repository secret」中新建：
+
+| Secret | 值 |
+|---|---|
+| `MACOS_SIGNING_P12` | `.secrets/macos-signing/release-signing.p12.base64` 的全部内容 |
+| `MACOS_SIGNING_P12_PASSWORD` | `.secrets/macos-signing/p12-password.txt` 的全部内容 |
+
 - `assets/macos/release-signing.pem` 是公开证书，提交到仓库；它是发布签名身份的唯一依据。
-- `<目录>` 中的 `.p12` 与密码是私钥，离线备份，不得提交。丢失或更换证书会使所有 macOS 用户的授权再次失效。
+- `.secrets/` 已被 git 忽略，其中的 `.p12` 与密码是私钥，需另行备份。丢失或更换证书会使所有 macOS 用户的授权再次失效。
 
 ### CI 校验
 

@@ -7,19 +7,21 @@
 # Apple Developer ID. See docs/macos/README.md.
 #
 # Runs anywhere OpenSSL 3 is available (Linux, macOS, Git Bash on Windows).
-# Usage: scripts/macos/create-release-signing-identity.sh <output-dir-outside-repo>
+# The private identity is written to the git-ignored .secrets/macos-signing/ directory.
+# Usage: scripts/macos/create-release-signing-identity.sh
 set -euo pipefail
 
 readonly COMMON_NAME="AirSlate PC Server Release Signing"
 readonly VALIDITY_DAYS=7300
 
-if [ "$#" -ne 1 ]; then
-  echo "usage: $0 <output-dir-outside-repo>" >&2
+if [ "$#" -ne 0 ]; then
+  echo "usage: $0" >&2
   exit 2
 fi
 
 repo_root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 public_cert="$repo_root/assets/macos/release-signing.pem"
+out_dir="$repo_root/.secrets/macos-signing"
 
 if [ -e "$public_cert" ]; then
   echo "error: $public_cert already exists; the release identity must not change" >&2
@@ -27,19 +29,16 @@ if [ -e "$public_cert" ]; then
   exit 1
 fi
 
-if [ -e "$1" ]; then
-  echo "error: $1 already exists; pass a new directory" >&2
+if [ -e "$out_dir" ]; then
+  echo "error: $out_dir already exists" >&2
   exit 1
 fi
-mkdir -p "$1"
-out_dir="$(cd "$1" && pwd -P)"
-case "$out_dir/" in
-  "$(cd "$repo_root" && pwd -P)"/*)
-    rmdir "$out_dir"
-    echo "error: output directory must be outside the repository (it receives the private key)" >&2
-    exit 1
-    ;;
-esac
+
+if ! git -C "$repo_root" check-ignore -q .secrets/macos-signing/release-signing.p12; then
+  echo "error: .secrets/ must be git-ignored before it receives the private key" >&2
+  exit 1
+fi
+mkdir -p -m 700 "$out_dir"
 
 case "$(openssl version)" in
   "OpenSSL 3."*) ;;
@@ -95,10 +94,11 @@ cat <<EOF
 Created macOS release signing identity "$COMMON_NAME"
   SHA-1 fingerprint: $fingerprint
   public certificate (commit this): $public_cert
-  private identity (keep secret, back up offline): $out_dir
+  private identity (git-ignored, keep a backup): $out_dir
 
 Next steps:
-  gh secret set MACOS_SIGNING_P12 < "$out_dir/release-signing.p12.base64"
-  gh secret set MACOS_SIGNING_P12_PASSWORD < "$out_dir/p12-password.txt"
+  GitHub > Settings > Secrets and variables > Actions > New repository secret
+    MACOS_SIGNING_P12          = contents of .secrets/macos-signing/release-signing.p12.base64
+    MACOS_SIGNING_P12_PASSWORD = contents of .secrets/macos-signing/p12-password.txt
   git add assets/macos/release-signing.pem
 EOF
