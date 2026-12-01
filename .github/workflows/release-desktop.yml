@@ -51,21 +51,7 @@ jobs:
       - name: Build signed MSI
         shell: pwsh
         run: |
-          $appVersion = [System.Management.Automation.SemanticVersion]::Parse(
-            $env:GITHUB_REF_NAME.Substring(1)
-          )
-          if ($appVersion.PreReleaseLabel) {
-            if ($appVersion.PreReleaseLabel -notmatch '^beta\.(?<number>[1-9]\d*)$') {
-              throw "MSI prerelease versions must use beta.N: $appVersion"
-            }
-            $msiBuild = [int]$Matches.number
-            if ($msiBuild -gt 65534) {
-              throw "MSI beta number must not exceed 65534: $msiBuild"
-            }
-            $msiVersion = "$($appVersion.Major).$($appVersion.Minor).$($appVersion.Patch).$msiBuild"
-          } else {
-            $msiVersion = "$($appVersion.Major).$($appVersion.Minor).$($appVersion.Patch)"
-          }
+          $msiVersion = ./.github/scripts/msi-version.ps1 -AppVersion $env:GITHUB_REF_NAME.Substring(1)
           $msiConfig = @{
             bundle = @{
               windows = @{
