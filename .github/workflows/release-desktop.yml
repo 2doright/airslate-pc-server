@@ -146,11 +146,61 @@ jobs:
       - name: Run Rust tests
         run: cargo test --all-features --locked
 
+      # macOS TCC attributes the Accessibility grant to the designated requirement of the app's
+      # code signature. Every release is signed with the same self-signed identity committed as
+      # assets/macos/release-signing.pem, so the grant survives updates. See docs/macos/README.md.
+      - name: Import macOS release signing identity
+        env:
+          MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
+          MACOS_SIGNING_P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$MACOS_SIGNING_P12" ] || [ -z "$MACOS_SIGNING_P12_PASSWORD" ]; then
+            echo "::error::MACOS_SIGNING_P12 and MACOS_SIGNING_P12_PASSWORD secrets are required; see docs/macos/README.md"
+            exit 1
+          fi
+          public_cert=assets/macos/release-signing.pem
+          expected_sha1=$(openssl x509 -in "$public_cert" -noout -fingerprint -sha1 | sed 's/^.*=//; s/://g' | tr 'a-f' 'A-F')
+          keychain="$RUNNER_TEMP/airslate-release-signing.keychain-db"
+          keychain_password=$(openssl rand -hex 24)
+          p12="$RUNNER_TEMP/airslate-release-signing.p12"
+          printf '%s' "$MACOS_SIGNING_P12" | base64 --decode > "$p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$p12" -k "$keychain" -f pkcs12 -P "$MACOS_SIGNING_P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          imported_sha1=$(security find-certificate -a -Z "$keychain" | awk '/^SHA-1 hash:/ {print $3}')
+          if [ "$imported_sha1" != "$expected_sha1" ]; then
+            echo "::error::MACOS_SIGNING_P12 holds certificate '$imported_sha1', expected '$expected_sha1' from $public_cert"
+            exit 1
+          fi
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$public_cert"
+          security find-identity -v -p codesigning "$keychain" | grep -Fq "$expected_sha1"
+          echo "APPLE_SIGNING_IDENTITY=$expected_sha1" >> "$GITHUB_ENV"
+          echo "MACOS_SIGNING_SHA1=$expected_sha1" >> "$GITHUB_ENV"
+
       - name: Build universal macOS packages
         run: >-
           ./frontend/node_modules/.bin/tauri build
           --target universal-apple-darwin
           --bundles app,dmg
+
+      - name: Verify macOS release signature
+        run: |
+          set -euo pipefail
+          app_path=$(find target/universal-apple-darwin/release/bundle/macos -maxdepth 1 -name '*.app' -print -quit)
+          codesign --verify --deep --strict --verbose=2 "$app_path"
+          requirement=$(codesign -d -r- "$app_path" 2>&1 | sed -n 's/^designated => //p')
+          echo "designated requirement: $requirement"
+          if grep -Fq 'cdhash' <<< "$requirement"; then
+            echo "::error::designated requirement is bound to a cdhash; Accessibility would be lost on every update"
+            exit 1
+          fi
+          grep -Fq 'identifier "com.airslate.pcserver"' <<< "$requirement"
+          grep -Eiq "certificate (leaf|root) = H\"$MACOS_SIGNING_SHA1\"" <<< "$requirement"
 
       - name: Prepare macOS release assets
         run: |

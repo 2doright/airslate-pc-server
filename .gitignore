@@ -36,7 +36,10 @@
 *.local.*
 
 # Certificates, signing material, and packaged installers
+/.secrets/
 *.pem
+# Public certificate of the macOS release signing identity (private half lives in Actions secrets)
+!assets/macos/release-signing.pem
 *.key
 *.p12
 *.pfx
