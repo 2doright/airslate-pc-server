@@ -5,6 +5,7 @@
 - add an optional Windows mouse-output compatibility mode with immediate switching for applications that only read mouse input, with pen pressure unavailable while enabled
 - fix pen and shortcut input on macOS only working when the app was launched from Terminal; the Accessibility permission now belongs to AirSlate PC Server and stays granted across updates
 - add a macOS guide for first launch, granting Accessibility, and the one-time re-grant when upgrading from 1.8.1 or earlier
+- build the CI Windows lifecycle installer with the same beta MSI version mapping as releases, so prerelease versions pass CI
 
 ## 1.8.1 - 2026-11-13
 

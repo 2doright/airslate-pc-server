@@ -158,10 +158,15 @@ jobs:
       - name: Build Windows lifecycle test installer
         shell: pwsh
         run: |
+          $appVersion = (Get-Content tauri.conf.json -Raw | ConvertFrom-Json).version
+          $msiVersion = ./.github/scripts/msi-version.ps1 -AppVersion $appVersion
           @{
             build = @{ beforeBuildCommand = '' }
-            bundle = @{ createUpdaterArtifacts = $false }
-          } | ConvertTo-Json -Depth 3 | Set-Content '.tauri.lifecycle-test.json'
+            bundle = @{
+              createUpdaterArtifacts = $false
+              windows = @{ wix = @{ version = $msiVersion } }
+            }
+          } | ConvertTo-Json -Depth 4 | Set-Content '.tauri.lifecycle-test.json'
           .\frontend\node_modules\.bin\tauri.cmd build --debug --bundles msi --config '.tauri.lifecycle-test.json' --ci
 
       - name: Test Windows startup and manual upgrade
