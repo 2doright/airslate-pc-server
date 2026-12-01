@@ -7,6 +7,7 @@
 ## 技术栈
 - Rust + Tauri v2，目标平台 Windows、macOS、Linux（GNOME/KDE，X11 与 Wayland）
 - 前端目录: `frontend/`
+- 在commit 里面不要提任何ai
 
 ## Rust Skills
 本项目通过 `.rust-skills` Git submodule 使用
@@ -15,8 +16,8 @@
 ## 实现与验证
 代码编写完成后更新`CHANGELOG.md`
 随后通过PR进行远程CI验证(除非用户表示要本地进行)
-### 本地CI调试
-- 修改项目工程代码后必须执行真实语法检查、测试
+### CI调试
+- 修改项目工程代码后必须PR以执行一系列远程真实语法检查、测试等
 - 仅当用户明确表示本地build时，才进行build
 
 ## 命令
