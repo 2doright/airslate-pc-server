@@ -1,5 +1,6 @@
 use std::{
     collections::{HashSet, VecDeque},
+    ops::RangeInclusive,
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicU64, AtomicUsize, Ordering},
@@ -28,10 +29,20 @@ const LOGICAL_COORD_MAX: u16 = 32_767;
 const WINDOWS_PRESSURE_MAX: u32 = 1_024;
 const WINDOWS_TILT_MIN: i32 = -90;
 const WINDOWS_TILT_MAX: i32 = 90;
-const PRECISE_ANCHOR_WINDOW: Duration = Duration::from_millis(200);
-// A dwell-weighted final 60 ms keeps instantaneous landing hover from moving the aim.
-const PRECISE_ANCHOR_TAIL_WINDOW: Duration = Duration::from_millis(60);
-const PRECISE_ANCHOR_RADIUS_PX: i32 = 10;
+// An aimed landing has two phases: the user holds the hover cursor on the target (dwell), then
+// lowers the pen onto the screen (descent). Hover reported during the descent already drifts
+// towards the contact position, so it is not part of what the user aimed at.
+/// Shortest hold inside the dwell box that counts as deliberately aiming the cursor.
+const AIM_DWELL_MIN: Duration = Duration::from_millis(150);
+/// Longest descent between the end of the dwell and Down.
+const AIM_DESCENT_MAX: Duration = Duration::from_millis(200);
+/// Hover history that covers a minimal dwell ending at the earliest accepted descent start.
+const AIM_HISTORY: Duration = Duration::from_millis(350);
+/// Side, in logical tablet units, of the box a held hover cursor stays inside (about 1.5 mm).
+const AIM_DWELL_EXTENT: u16 = 192;
+/// Largest per-axis hover-to-contact displacement, in logical tablet units, that is a landing
+/// jump (about 4 mm); a larger one means the pen was moved after aiming.
+const LANDING_JUMP_MAX: i32 = 512;
 
 pub trait PenInjector: Send + Sync {
     fn inject(&self, command: PenInjectionCommand) -> Result<(), AppError>;
@@ -95,94 +106,215 @@ struct HoverObservation {
     coordinate: PenCoordinate,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct HoverAnchorCandidate {
+/// Hover positions in PC receive order. Each position stays on screen until the next one
+/// arrives, so a stationary pen that stops reporting keeps dwelling at its last position.
+#[derive(Debug, Default)]
+struct HoverTrail {
     observations: VecDeque<HoverObservation>,
 }
 
-impl HoverAnchorCandidate {
-    fn new(accepted_at: Instant, coordinate: PenCoordinate) -> Self {
-        Self {
-            observations: VecDeque::from([HoverObservation {
-                accepted_at,
-                coordinate,
-            }]),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AimDwell {
+    anchor: PenCoordinate,
+    dwell: Duration,
+    descent: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Landing {
+    /// No hover dwell ended shortly before Down: the stroke was not aimed with the cursor.
+    Unaimed,
+    /// The contact is farther from the aim than a landing jump reaches: the pen was moved.
+    Repositioned { offset: StrokeCoordinateOffset },
+    /// The stroke starts where the hover cursor was held.
+    Aimed {
+        aim: AimDwell,
+        offset: StrokeCoordinateOffset,
+    },
+}
+
+impl Landing {
+    fn stroke_offset(self) -> Option<StrokeCoordinateOffset> {
+        match self {
+            Self::Aimed { offset, .. } => Some(offset),
+            Self::Unaimed | Self::Repositioned { .. } => None,
         }
     }
 
+    fn log(self, seq: u32) {
+        match self {
+            Self::Unaimed => {
+                info!(seq, "smart pen-down correction skipped: no hover aim");
+            }
+            Self::Repositioned { offset } => {
+                info!(
+                    seq,
+                    offset_x = offset.tablet_x,
+                    offset_y = offset.tablet_y,
+                    "smart pen-down correction skipped: contact moved beyond a landing jump"
+                );
+            }
+            Self::Aimed { aim, offset } => {
+                info!(
+                    seq,
+                    dwell = ?aim.dwell,
+                    descent = ?aim.descent,
+                    offset_x = offset.tablet_x,
+                    offset_y = offset.tablet_y,
+                    "smart pen-down correction applied"
+                );
+            }
+        }
+    }
+}
+
+impl HoverTrail {
     fn observe(&mut self, accepted_at: Instant, coordinate: PenCoordinate) {
         self.observations.push_back(HoverObservation {
             accepted_at,
             coordinate,
         });
 
-        while self.observations.get(1).is_some_and(|observation| {
-            accepted_at.duration_since(observation.accepted_at) >= PRECISE_ANCHOR_WINDOW
+        while self.observations.get(1).is_some_and(|next| {
+            accepted_at.saturating_duration_since(next.accepted_at) >= AIM_HISTORY
         }) {
             self.observations.pop_front();
         }
     }
 
-    fn anchor_at(&self, down_accepted_at: Instant) -> Option<PenCoordinate> {
-        let window_start_index = self.observations.iter().rposition(|observation| {
-            down_accepted_at.duration_since(observation.accepted_at) >= PRECISE_ANCHOR_WINDOW
-        })?;
-        let anchor = self.tail_anchor_at(down_accepted_at, window_start_index)?;
-        let radius_squared = i64::from(PRECISE_ANCHOR_RADIUS_PX).pow(2);
-        self.observations
-            .iter()
-            .skip(window_start_index)
-            .all(|observation| {
-                squared_screen_distance(observation.coordinate, anchor) <= radius_squared
-            })
-            .then_some(anchor)
+    fn clear(&mut self) {
+        self.observations.clear();
     }
 
-    fn tail_anchor_at(
-        &self,
-        down_accepted_at: Instant,
-        window_start_index: usize,
-    ) -> Option<PenCoordinate> {
-        let tail_start = down_accepted_at.checked_sub(PRECISE_ANCHOR_TAIL_WINDOW)?;
-        let tail_start_index = self
-            .observations
-            .iter()
-            .rposition(|observation| observation.accepted_at <= tail_start)
-            .unwrap_or(window_start_index)
-            .max(window_start_index);
-        let mut total_weight = 0_i64;
-        let mut weighted_x = 0_i64;
-        let mut weighted_y = 0_i64;
-        let mut weighted_tablet_x = 0_i64;
-        let mut weighted_tablet_y = 0_i64;
-
-        for index in tail_start_index..self.observations.len() {
-            let observation = self.observations.get(index)?;
-            let interval_start = observation.accepted_at.max(tail_start);
-            let interval_end = self
-                .observations
-                .get(index + 1)
-                .map_or(down_accepted_at, |next| next.accepted_at)
-                .min(down_accepted_at);
-            if interval_end <= interval_start {
-                continue;
-            }
-
-            let weight =
-                i64::try_from(interval_end.duration_since(interval_start).as_nanos()).ok()?;
-            total_weight += weight;
-            weighted_x += i64::from(observation.coordinate.x) * weight;
-            weighted_y += i64::from(observation.coordinate.y) * weight;
-            weighted_tablet_x += i64::from(observation.coordinate.tablet_x) * weight;
-            weighted_tablet_y += i64::from(observation.coordinate.tablet_y) * weight;
+    fn landing(&self, down_at: Instant, contact: PenCoordinate) -> Landing {
+        let Some(aim) = self.latest_dwell(down_at) else {
+            return Landing::Unaimed;
+        };
+        let offset = StrokeCoordinateOffset::between(contact, aim.anchor);
+        if offset.tablet_x.abs() > LANDING_JUMP_MAX || offset.tablet_y.abs() > LANDING_JUMP_MAX {
+            return Landing::Repositioned { offset };
         }
 
-        Some(PenCoordinate {
-            x: i32::try_from(weighted_x / total_weight).ok()?,
-            y: i32::try_from(weighted_y / total_weight).ok()?,
-            tablet_x: u16::try_from(weighted_tablet_x / total_weight).ok()?,
-            tablet_y: u16::try_from(weighted_tablet_y / total_weight).ok()?,
+        Landing::Aimed { aim, offset }
+    }
+
+    /// The most recent hold of at least `AIM_DWELL_MIN` inside the dwell box that ended no more
+    /// than `AIM_DESCENT_MAX` before Down. Hover that leaves the box during the descent ends the
+    /// dwell instead of disqualifying it.
+    fn latest_dwell(&self, down_at: Instant) -> Option<AimDwell> {
+        for end in (0..self.observations.len()).rev() {
+            let dwell_end = self.shown_until(end, down_at);
+            let descent = down_at.saturating_duration_since(dwell_end);
+            if descent > AIM_DESCENT_MAX {
+                return None;
+            }
+
+            let start = self.dwell_start(end);
+            let dwell = dwell_end.saturating_duration_since(self.observations[start].accepted_at);
+            if dwell >= AIM_DWELL_MIN {
+                return Some(AimDwell {
+                    anchor: self.median_position(start..=end, down_at),
+                    dwell,
+                    descent,
+                });
+            }
+        }
+
+        None
+    }
+
+    fn shown_until(&self, index: usize, down_at: Instant) -> Instant {
+        self.observations
+            .get(index + 1)
+            .map_or(down_at, |next| next.accepted_at)
+            .min(down_at)
+    }
+
+    fn dwell_start(&self, end: usize) -> usize {
+        let mut bounds = TabletBounds::at(self.observations[end].coordinate);
+        let mut start = end;
+        while start > 0 {
+            let extended = bounds.including(self.observations[start - 1].coordinate);
+            if !extended.fits_dwell() {
+                break;
+            }
+            bounds = extended;
+            start -= 1;
+        }
+        start
+    }
+
+    /// Time-weighted median of the dwell, so descent hover that still fits in the dwell box
+    /// cannot pull the anchor away from where the cursor was held.
+    fn median_position(&self, dwell: RangeInclusive<usize>, down_at: Instant) -> PenCoordinate {
+        let held: Vec<(PenCoordinate, Duration)> = dwell
+            .map(|index| {
+                let observation = self.observations[index];
+                let shown_for = self
+                    .shown_until(index, down_at)
+                    .saturating_duration_since(observation.accepted_at);
+                (observation.coordinate, shown_for)
+            })
+            .collect();
+
+        PenCoordinate {
+            x: weighted_median(&held, |position| position.x),
+            y: weighted_median(&held, |position| position.y),
+            tablet_x: weighted_median(&held, |position| position.tablet_x),
+            tablet_y: weighted_median(&held, |position| position.tablet_y),
+        }
+    }
+}
+
+fn weighted_median<T: Ord + Copy>(
+    held: &[(PenCoordinate, Duration)],
+    axis: impl Fn(PenCoordinate) -> T,
+) -> T {
+    let mut samples: Vec<(T, Duration)> = held
+        .iter()
+        .map(|&(position, shown_for)| (axis(position), shown_for))
+        .collect();
+    samples.sort_unstable_by_key(|&(value, _)| value);
+    let total: Duration = samples.iter().map(|&(_, shown_for)| shown_for).sum();
+    let mut covered = Duration::ZERO;
+    samples
+        .into_iter()
+        .find_map(|(value, shown_for)| {
+            covered += shown_for;
+            (covered * 2 >= total).then_some(value)
         })
+        .expect("a dwell contains at least one hover position")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TabletBounds {
+    min_x: u16,
+    max_x: u16,
+    min_y: u16,
+    max_y: u16,
+}
+
+impl TabletBounds {
+    fn at(coordinate: PenCoordinate) -> Self {
+        Self {
+            min_x: coordinate.tablet_x,
+            max_x: coordinate.tablet_x,
+            min_y: coordinate.tablet_y,
+            max_y: coordinate.tablet_y,
+        }
+    }
+
+    fn including(self, coordinate: PenCoordinate) -> Self {
+        Self {
+            min_x: self.min_x.min(coordinate.tablet_x),
+            max_x: self.max_x.max(coordinate.tablet_x),
+            min_y: self.min_y.min(coordinate.tablet_y),
+            max_y: self.max_y.max(coordinate.tablet_y),
+        }
+    }
+
+    fn fits_dwell(self) -> bool {
+        self.max_x - self.min_x <= AIM_DWELL_EXTENT && self.max_y - self.min_y <= AIM_DWELL_EXTENT
     }
 }
 
@@ -194,9 +326,20 @@ struct StrokeCoordinateOffset {
     tablet_y: i32,
 }
 
+impl StrokeCoordinateOffset {
+    fn between(contact: PenCoordinate, anchor: PenCoordinate) -> Self {
+        Self {
+            x: contact.x - anchor.x,
+            y: contact.y - anchor.y,
+            tablet_x: i32::from(contact.tablet_x) - i32::from(anchor.tablet_x),
+            tablet_y: i32::from(contact.tablet_y) - i32::from(anchor.tablet_y),
+        }
+    }
+}
+
 #[derive(Default)]
 struct PreciseAnchorCorrector {
-    hover_candidate: Option<HoverAnchorCandidate>,
+    hover_trail: HoverTrail,
     stroke_offset: Option<StrokeCoordinateOffset>,
 }
 
@@ -215,13 +358,18 @@ impl PreciseAnchorCorrector {
 
         if frame.event_type == StylusEventType::Move && command.in_range && !command.is_contact {
             self.stroke_offset = None;
-            self.observe_hover(accepted_at, &command);
+            self.hover_trail
+                .observe(accepted_at, PenCoordinate::from(&command));
             return command;
         }
 
         if frame.event_type == StylusEventType::Down && command.is_contact {
-            self.stroke_offset = self.offset_for_down(accepted_at, &command);
-            self.hover_candidate = None;
+            let landing = self
+                .hover_trail
+                .landing(accepted_at, PenCoordinate::from(&command));
+            landing.log(frame.seq);
+            self.stroke_offset = landing.stroke_offset();
+            self.hover_trail.clear();
         }
 
         if let Some(offset) = self.stroke_offset
@@ -244,44 +392,14 @@ impl PreciseAnchorCorrector {
         command
     }
 
-    fn observe_hover(&mut self, accepted_at: Instant, command: &PenInjectionCommand) {
-        let current = PenCoordinate::from(command);
-        let Some(candidate) = &mut self.hover_candidate else {
-            self.hover_candidate = Some(HoverAnchorCandidate::new(accepted_at, current));
-            return;
-        };
-        candidate.observe(accepted_at, current);
-    }
-
-    fn offset_for_down(
-        &self,
-        accepted_at: Instant,
-        down: &PenInjectionCommand,
-    ) -> Option<StrokeCoordinateOffset> {
-        let anchor = self.hover_candidate.as_ref()?.anchor_at(accepted_at)?;
-
-        Some(StrokeCoordinateOffset {
-            x: down.x - anchor.x,
-            y: down.y - anchor.y,
-            tablet_x: i32::from(down.tablet_x) - i32::from(anchor.tablet_x),
-            tablet_y: i32::from(down.tablet_y) - i32::from(anchor.tablet_y),
-        })
-    }
-
     fn reset(&mut self) {
-        self.hover_candidate = None;
+        self.hover_trail.clear();
         self.stroke_offset = None;
     }
 
     fn clear_stroke(&mut self) {
         self.stroke_offset = None;
     }
-}
-
-fn squared_screen_distance(left: PenCoordinate, right: PenCoordinate) -> i64 {
-    let delta_x = i64::from(left.x) - i64::from(right.x);
-    let delta_y = i64::from(left.y) - i64::from(right.y);
-    delta_x * delta_x + delta_y * delta_y
 }
 
 fn apply_coordinate_offset(command: &mut PenInjectionCommand, offset: StrokeCoordinateOffset) {
@@ -1466,520 +1584,266 @@ mod tests {
         )
     }
 
+    /// Sends one sample whose screen position is a tenth of its logical tablet position and
+    /// returns the uncorrected command next to the corrected one.
+    fn send_at(
+        corrector: &mut PreciseAnchorCorrector,
+        timeline_start: Instant,
+        elapsed_ms: u64,
+        event_type: StylusEventType,
+        (in_range, is_contact): (bool, bool),
+        (tablet_x, tablet_y): (u16, u16),
+    ) -> (PenInjectionCommand, PenInjectionCommand) {
+        let flags = u8::from(in_range) | (u8::from(is_contact) << 1);
+        let frame = stylus_frame(event_type, flags, tablet_x, tablet_y);
+        let command = pen_command(
+            map_command_kind(event_type),
+            in_range,
+            is_contact,
+            i32::from(tablet_x) / 10,
+            i32::from(tablet_y) / 10,
+            tablet_x,
+            tablet_y,
+        );
+        let corrected = process_at(
+            corrector,
+            &frame,
+            command.clone(),
+            timeline_start,
+            elapsed_ms,
+        );
+        (command, corrected)
+    }
+
+    fn hover_at(
+        corrector: &mut PreciseAnchorCorrector,
+        timeline_start: Instant,
+        elapsed_ms: u64,
+        tablet: (u16, u16),
+    ) {
+        let (sent, corrected) = send_at(
+            corrector,
+            timeline_start,
+            elapsed_ms,
+            StylusEventType::Move,
+            (true, false),
+            tablet,
+        );
+        assert_eq!(corrected, sent, "hover is never corrected");
+    }
+
+    fn down_at(
+        corrector: &mut PreciseAnchorCorrector,
+        timeline_start: Instant,
+        elapsed_ms: u64,
+        tablet: (u16, u16),
+    ) -> (PenInjectionCommand, PenInjectionCommand) {
+        send_at(
+            corrector,
+            timeline_start,
+            elapsed_ms,
+            StylusEventType::Down,
+            (true, true),
+            tablet,
+        )
+    }
+
+    fn dwell_at_aim(corrector: &mut PreciseAnchorCorrector, timeline_start: Instant) {
+        for elapsed_ms in (0..=200).step_by(10) {
+            hover_at(corrector, timeline_start, elapsed_ms, (10_000, 8_000));
+        }
+    }
+
+    fn tablet(command: &PenInjectionCommand) -> (u16, u16) {
+        (command.tablet_x, command.tablet_y)
+    }
+
+    fn screen(command: &PenInjectionCommand) -> (i32, i32) {
+        (command.x, command.y)
+    }
+
     #[test]
-    fn precise_anchor_correction_translates_the_complete_contact_stroke() {
+    fn aimed_landing_translates_the_complete_contact_stroke() {
         let mut corrector = PreciseAnchorCorrector::default();
         let timeline_start = Instant::now();
-        for (elapsed_ms, tablet_x, tablet_y, screen_x, screen_y) in [
-            (0, 1_000, 2_000, 2_000, 4_010),
-            (60, 1_006, 2_004, 2_004, 4_012),
-            (120, 1_003, 2_008, 2_006, 4_015),
-            (200, 1_008, 2_006, 2_006, 4_015),
+        dwell_at_aim(&mut corrector, timeline_start);
+
+        let (_, down) = down_at(&mut corrector, timeline_start, 210, (10_300, 8_200));
+        assert_eq!(tablet(&down), (10_000, 8_000));
+        assert_eq!(screen(&down), (1_000, 800));
+
+        let (_, movement) = send_at(
+            &mut corrector,
+            timeline_start,
+            220,
+            StylusEventType::Move,
+            (true, true),
+            (10_400, 8_300),
+        );
+        assert_eq!(tablet(&movement), (10_100, 8_100));
+        assert_eq!(screen(&movement), (1_010, 810));
+
+        let (_, up) = send_at(
+            &mut corrector,
+            timeline_start,
+            230,
+            StylusEventType::Up,
+            (true, false),
+            (10_450, 8_350),
+        );
+        assert_eq!(tablet(&up), (10_150, 8_150));
+        assert_eq!(screen(&up), (1_015, 815));
+
+        hover_at(&mut corrector, timeline_start, 240, (10_460, 8_360));
+    }
+
+    #[test]
+    fn hover_drift_while_lowering_the_pen_does_not_move_the_aim() {
+        let mut corrector = PreciseAnchorCorrector::default();
+        let timeline_start = Instant::now();
+        dwell_at_aim(&mut corrector, timeline_start);
+        for (elapsed_ms, tablet) in [
+            (210, (10_031, 8_019)),
+            (220, (10_062, 8_037)),
+            (230, (10_093, 8_056)),
+            (240, (10_125, 8_075)),
+            (250, (10_156, 8_094)),
+            (260, (10_187, 8_112)),
+            (270, (10_218, 8_131)),
+            (280, (10_250, 8_150)),
         ] {
-            let frame = stylus_frame(StylusEventType::Move, 0b0000_0001, tablet_x, tablet_y);
-            let command = pen_command(
-                PenInjectionCommandKind::Update,
-                true,
-                false,
-                screen_x,
-                screen_y,
-                tablet_x,
-                tablet_y,
-            );
-            assert_eq!(
-                process_at(
-                    &mut corrector,
-                    &frame,
-                    command.clone(),
-                    timeline_start,
-                    elapsed_ms,
-                ),
-                command
-            );
+            hover_at(&mut corrector, timeline_start, elapsed_ms, tablet);
         }
 
-        let down_frame = stylus_frame(StylusEventType::Down, 0b0000_0011, 1_608, 1_506);
-        let down = pen_command(
-            PenInjectionCommandKind::Down,
-            true,
-            true,
-            3_216,
-            3_012,
-            1_608,
-            1_506,
-        );
-        let corrected_down = process_at(&mut corrector, &down_frame, down, timeline_start, 205);
-        assert_eq!((corrected_down.x, corrected_down.y), (2_006, 4_015));
-        assert_eq!(
-            (corrected_down.tablet_x, corrected_down.tablet_y),
-            (1_003, 2_007)
-        );
-
-        let move_frame = stylus_frame(StylusEventType::Move, 0b0000_0011, 1_658, 1_556);
-        let movement = pen_command(
-            PenInjectionCommandKind::Update,
-            true,
-            true,
-            3_316,
-            3_112,
-            1_658,
-            1_556,
-        );
-        let corrected_move = process_at(&mut corrector, &move_frame, movement, timeline_start, 206);
-        assert_eq!((corrected_move.x, corrected_move.y), (2_106, 4_115));
-        assert_eq!(
-            (corrected_move.tablet_x, corrected_move.tablet_y),
-            (1_053, 2_057)
-        );
-
-        let up_frame = stylus_frame(StylusEventType::Up, 0b0000_0001, 1_688, 1_586);
-        let up = pen_command(
-            PenInjectionCommandKind::Up,
-            true,
-            false,
-            3_376,
-            3_172,
-            1_688,
-            1_586,
-        );
-        let corrected_up = process_at(&mut corrector, &up_frame, up, timeline_start, 207);
-        assert_eq!((corrected_up.x, corrected_up.y), (2_166, 4_175));
-        assert_eq!(
-            (corrected_up.tablet_x, corrected_up.tablet_y),
-            (1_083, 2_087)
-        );
+        let (_, down) = down_at(&mut corrector, timeline_start, 290, (10_300, 8_200));
+        assert_eq!(tablet(&down), (10_000, 8_000));
+        assert_eq!(screen(&down), (1_000, 800));
     }
 
     #[test]
-    fn precise_anchor_correction_rejects_motion_inside_the_recent_window() {
+    fn stationary_pen_dwells_without_new_hover_reports() {
         let mut corrector = PreciseAnchorCorrector::default();
         let timeline_start = Instant::now();
-        for (elapsed_ms, tablet_x, screen_x) in
-            [(0, 1_000, 1_000), (100, 1_001, 1_020), (250, 1_002, 1_021)]
-        {
-            let frame = stylus_frame(StylusEventType::Move, 0b0000_0001, tablet_x, 2_000);
-            let command = pen_command(
-                PenInjectionCommandKind::Update,
-                true,
-                false,
-                screen_x,
-                2_000,
-                tablet_x,
-                2_000,
-            );
-            process_at(&mut corrector, &frame, command, timeline_start, elapsed_ms);
-        }
+        hover_at(&mut corrector, timeline_start, 0, (10_000, 8_000));
 
-        let down_frame = stylus_frame(StylusEventType::Down, 0b0000_0011, 1_250, 2_000);
-        let down = pen_command(
-            PenInjectionCommandKind::Down,
-            true,
-            true,
-            1_250,
-            2_000,
-            1_250,
-            2_000,
-        );
+        let (_, down) = down_at(&mut corrector, timeline_start, 160, (10_100, 8_050));
+        assert_eq!(tablet(&down), (10_000, 8_000));
+        assert_eq!(screen(&down), (1_000, 800));
+    }
 
-        assert_eq!(
-            process_at(
+    #[test]
+    fn landing_from_moving_hover_is_not_corrected() {
+        let mut corrector = PreciseAnchorCorrector::default();
+        let timeline_start = Instant::now();
+        for step in 0..=30_u16 {
+            hover_at(
                 &mut corrector,
-                &down_frame,
-                down.clone(),
                 timeline_start,
-                250,
-            ),
-            down
-        );
-    }
-
-    #[test]
-    fn precise_anchor_correction_uses_pc_receive_time_when_remote_timestamps_do_not_advance() {
-        let mut corrector = PreciseAnchorCorrector::default();
-        let timeline_start = Instant::now();
-        let hover_frame = stylus_frame(StylusEventType::Move, 0b0000_0001, 1_000, 2_000);
-        let hover = pen_command(
-            PenInjectionCommandKind::Update,
-            true,
-            false,
-            2_000,
-            4_000,
-            1_000,
-            2_000,
-        );
-        process_at(&mut corrector, &hover_frame, hover, timeline_start, 0);
-
-        let down_frame = stylus_frame(StylusEventType::Down, 0b0000_0011, 1_200, 2_100);
-        let down = pen_command(
-            PenInjectionCommandKind::Down,
-            true,
-            true,
-            2_400,
-            4_200,
-            1_200,
-            2_100,
-        );
-
-        assert_eq!(hover_frame.timestamp, down_frame.timestamp);
-        let corrected = process_at(&mut corrector, &down_frame, down, timeline_start, 200);
-        assert_eq!((corrected.x, corrected.y), (2_000, 4_000));
-        assert_eq!((corrected.tablet_x, corrected.tablet_y), (1_000, 2_000));
-    }
-
-    #[test]
-    fn precise_anchor_correction_uses_the_recent_tail_instead_of_the_window_start() {
-        let mut corrector = PreciseAnchorCorrector::default();
-        let timeline_start = Instant::now();
-        for (elapsed_ms, tablet_x, screen_x) in [
-            (0, 1_000, 2_000),
-            (75, 1_000, 2_000),
-            (150, 1_000, 2_000),
-            (200, 1_100, 2_005),
-            (250, 1_005, 2_001),
-        ] {
-            let frame = stylus_frame(StylusEventType::Move, 0b0000_0001, tablet_x, 2_000);
-            process_at(
-                &mut corrector,
-                &frame,
-                pen_command(
-                    PenInjectionCommandKind::Update,
-                    true,
-                    false,
-                    screen_x,
-                    4_000,
-                    tablet_x,
-                    2_000,
-                ),
-                timeline_start,
-                elapsed_ms,
+                u64::from(step) * 10,
+                (10_000 + step * 200, 8_000),
             );
         }
 
-        let down_frame = stylus_frame(StylusEventType::Down, 0b0000_0011, 1_205, 2_100);
-        let down = pen_command(
-            PenInjectionCommandKind::Down,
-            true,
-            true,
-            1_205,
-            2_100,
-            1_205,
-            2_100,
-        );
-
-        let corrected = process_at(&mut corrector, &down_frame, down, timeline_start, 250);
-        assert_eq!((corrected.tablet_x, corrected.tablet_y), (1_083, 2_000));
+        let (sent, down) = down_at(&mut corrector, timeline_start, 310, (16_050, 8_000));
+        assert_eq!(down, sent);
     }
 
     #[test]
-    fn precise_anchor_correction_does_not_follow_hover_from_the_landing_jump() {
+    fn brief_hover_pause_is_not_an_aim() {
         let mut corrector = PreciseAnchorCorrector::default();
         let timeline_start = Instant::now();
-        for (elapsed_ms, tablet_x, tablet_y, screen_x, screen_y) in [
-            (0, 1_000, 2_000, 200, 400),
-            (100, 1_004, 2_003, 200, 400),
-            (190, 1_006, 2_004, 201, 401),
-            (202, 1_060, 2_040, 204, 402),
-            (203, 1_070, 2_050, 205, 403),
-        ] {
-            let frame = stylus_frame(StylusEventType::Move, 0b0000_0001, tablet_x, tablet_y);
-            process_at(
+        for step in 0..=10_u16 {
+            hover_at(
                 &mut corrector,
-                &frame,
-                pen_command(
-                    PenInjectionCommandKind::Update,
-                    true,
-                    false,
-                    screen_x,
-                    screen_y,
-                    tablet_x,
-                    tablet_y,
-                ),
                 timeline_start,
-                elapsed_ms,
+                u64::from(step) * 10,
+                (10_000 + step * 200, 8_000),
             );
         }
 
-        let down_frame = stylus_frame(StylusEventType::Down, 0b0000_0011, 1_080, 2_060);
-        let down = pen_command(
-            PenInjectionCommandKind::Down,
-            true,
-            true,
-            1_080,
-            2_060,
-            1_080,
-            2_060,
-        );
-
-        let corrected = process_at(&mut corrector, &down_frame, down, timeline_start, 204);
-        assert_eq!((corrected.tablet_x, corrected.tablet_y), (1_006, 2_004));
+        let (sent, down) = down_at(&mut corrector, timeline_start, 240, (12_100, 8_000));
+        assert_eq!(down, sent);
     }
 
     #[test]
-    fn precise_anchor_correction_averages_equal_tail_intervals_instead_of_taking_the_last() {
+    fn aim_that_ended_before_the_descent_window_is_ignored() {
+        let mut corrector = PreciseAnchorCorrector::default();
+        let timeline_start = Instant::now();
+        dwell_at_aim(&mut corrector, timeline_start);
+        for (index, elapsed_ms) in (210..=420).step_by(10).enumerate() {
+            let x = if index % 2 == 0 { 10_300 } else { 9_700 };
+            hover_at(&mut corrector, timeline_start, elapsed_ms, (x, 8_000));
+        }
+
+        let (sent, down) = down_at(&mut corrector, timeline_start, 430, (10_100, 8_000));
+        assert_eq!(down, sent);
+    }
+
+    #[test]
+    fn landing_far_from_the_aim_is_not_corrected() {
+        let mut corrector = PreciseAnchorCorrector::default();
+        let timeline_start = Instant::now();
+        dwell_at_aim(&mut corrector, timeline_start);
+
+        let (sent, down) = down_at(&mut corrector, timeline_start, 210, (10_600, 8_000));
+        assert_eq!(down, sent);
+    }
+
+    #[test]
+    fn leaving_hover_range_discards_the_aim() {
+        let mut corrector = PreciseAnchorCorrector::default();
+        let timeline_start = Instant::now();
+        dwell_at_aim(&mut corrector, timeline_start);
+        send_at(
+            &mut corrector,
+            timeline_start,
+            210,
+            StylusEventType::Move,
+            (false, false),
+            (10_000, 8_000),
+        );
+
+        let (sent, down) = down_at(&mut corrector, timeline_start, 300, (10_100, 8_050));
+        assert_eq!(down, sent);
+    }
+
+    #[test]
+    fn long_dwell_keeps_a_bounded_hover_history() {
+        let mut corrector = PreciseAnchorCorrector::default();
+        let timeline_start = Instant::now();
+        for elapsed_ms in (0..=2_000).step_by(10) {
+            hover_at(&mut corrector, timeline_start, elapsed_ms, (10_000, 8_000));
+        }
+        assert!(corrector.hover_trail.observations.len() <= 37);
+
+        let (_, down) = down_at(&mut corrector, timeline_start, 2_010, (10_200, 8_100));
+        assert_eq!(tablet(&down), (10_000, 8_000));
+    }
+
+    #[test]
+    fn dwell_anchor_is_the_time_weighted_median() {
         let timeline_start = Instant::now();
         let coordinate = |tablet_x: u16| PenCoordinate {
-            x: 1_000,
-            y: 2_000,
+            x: i32::from(tablet_x) / 10,
+            y: 800,
             tablet_x,
-            tablet_y: 2_000,
+            tablet_y: 8_000,
         };
-        let mut candidate = HoverAnchorCandidate::new(timeline_start, coordinate(1_000));
-        for (elapsed_ms, x) in [
-            (100, 1_000),
-            (150, 1_000),
-            (160, 1_000),
-            (170, 1_000),
-            (180, 1_000),
-            (190, 1_060),
-            (200, 1_070),
-        ] {
-            candidate.observe(
+        let mut trail = HoverTrail::default();
+        for (elapsed_ms, tablet_x) in [(0, 1_000), (100, 1_000), (160, 1_100), (170, 1_150)] {
+            trail.observe(
                 timeline_start + Duration::from_millis(elapsed_ms),
-                coordinate(x),
+                coordinate(tablet_x),
             );
         }
 
         assert_eq!(
-            candidate.anchor_at(timeline_start + Duration::from_millis(210)),
-            Some(PenCoordinate {
-                x: 1_000,
-                y: 2_000,
-                tablet_x: 1_021,
-                tablet_y: 2_000,
+            trail.latest_dwell(timeline_start + Duration::from_millis(180)),
+            Some(AimDwell {
+                anchor: coordinate(1_000),
+                dwell: Duration::from_millis(180),
+                descent: Duration::ZERO,
             })
-        );
-    }
-
-    #[test]
-    fn precise_anchor_correction_accepts_screen_motion_at_the_radius_boundary() {
-        let mut corrector = PreciseAnchorCorrector::default();
-        let timeline_start = Instant::now();
-        for (elapsed_ms, tablet_x, screen_x) in
-            [(0, 1_000, 1_000), (100, 2_000, 1_010), (200, 2_000, 1_010)]
-        {
-            let frame = stylus_frame(StylusEventType::Move, 0b0000_0001, tablet_x, 2_000);
-            process_at(
-                &mut corrector,
-                &frame,
-                pen_command(
-                    PenInjectionCommandKind::Update,
-                    true,
-                    false,
-                    screen_x,
-                    2_000,
-                    tablet_x,
-                    2_000,
-                ),
-                timeline_start,
-                elapsed_ms,
-            );
-        }
-
-        let down_frame = stylus_frame(StylusEventType::Down, 0b0000_0011, 1_200, 2_100);
-        let down = pen_command(
-            PenInjectionCommandKind::Down,
-            true,
-            true,
-            1_200,
-            2_100,
-            1_200,
-            2_100,
-        );
-
-        let corrected = process_at(&mut corrector, &down_frame, down, timeline_start, 200);
-        assert_eq!((corrected.tablet_x, corrected.tablet_y), (2_000, 2_000));
-    }
-
-    #[test]
-    fn precise_anchor_correction_ignores_motion_before_the_recent_window() {
-        let mut corrector = PreciseAnchorCorrector::default();
-        let timeline_start = Instant::now();
-        for (elapsed_ms, x) in [(0, 1_000), (100, 2_000), (300, 2_000), (400, 2_000)] {
-            let frame = stylus_frame(StylusEventType::Move, 0b0000_0001, x, 2_000);
-            process_at(
-                &mut corrector,
-                &frame,
-                pen_command(
-                    PenInjectionCommandKind::Update,
-                    true,
-                    false,
-                    i32::from(x),
-                    2_000,
-                    x,
-                    2_000,
-                ),
-                timeline_start,
-                elapsed_ms,
-            );
-        }
-
-        let down_frame = stylus_frame(StylusEventType::Down, 0b0000_0011, 2_200, 2_100);
-        let down = pen_command(
-            PenInjectionCommandKind::Down,
-            true,
-            true,
-            2_200,
-            2_100,
-            2_200,
-            2_100,
-        );
-
-        let corrected = process_at(&mut corrector, &down_frame, down, timeline_start, 400);
-        assert_eq!((corrected.tablet_x, corrected.tablet_y), (2_000, 2_000));
-    }
-
-    #[test]
-    fn precise_anchor_correction_rejects_motion_inside_the_window_after_a_sampling_gap() {
-        let mut corrector = PreciseAnchorCorrector::default();
-        let timeline_start = Instant::now();
-        for (elapsed_ms, x) in [(0, 1_000), (150, 2_000)] {
-            let frame = stylus_frame(StylusEventType::Move, 0b0000_0001, x, 2_000);
-            process_at(
-                &mut corrector,
-                &frame,
-                pen_command(
-                    PenInjectionCommandKind::Update,
-                    true,
-                    false,
-                    i32::from(x),
-                    2_000,
-                    x,
-                    2_000,
-                ),
-                timeline_start,
-                elapsed_ms,
-            );
-        }
-
-        let down_frame = stylus_frame(StylusEventType::Down, 0b0000_0011, 2_100, 2_100);
-        let down = pen_command(
-            PenInjectionCommandKind::Down,
-            true,
-            true,
-            2_100,
-            2_100,
-            2_100,
-            2_100,
-        );
-
-        assert_eq!(
-            process_at(
-                &mut corrector,
-                &down_frame,
-                down.clone(),
-                timeline_start,
-                250,
-            ),
-            down
-        );
-    }
-
-    #[test]
-    fn precise_anchor_correction_rejects_hover_without_a_full_window() {
-        let mut corrector = PreciseAnchorCorrector::default();
-        let timeline_start = Instant::now();
-        for (elapsed_ms, x) in [(0, 1_000), (100, 1_000)] {
-            let frame = stylus_frame(StylusEventType::Move, 0b0000_0001, x, 2_000);
-            process_at(
-                &mut corrector,
-                &frame,
-                pen_command(
-                    PenInjectionCommandKind::Update,
-                    true,
-                    false,
-                    i32::from(x),
-                    2_000,
-                    x,
-                    2_000,
-                ),
-                timeline_start,
-                elapsed_ms,
-            );
-        }
-
-        let down_frame = stylus_frame(StylusEventType::Down, 0b0000_0011, 1_300, 2_100);
-        let down = pen_command(
-            PenInjectionCommandKind::Down,
-            true,
-            true,
-            1_300,
-            2_100,
-            1_300,
-            2_100,
-        );
-
-        assert_eq!(
-            process_at(
-                &mut corrector,
-                &down_frame,
-                down.clone(),
-                timeline_start,
-                199,
-            ),
-            down
-        );
-    }
-
-    #[test]
-    fn precise_anchor_correction_discards_anchor_after_leaving_hover_range() {
-        let mut corrector = PreciseAnchorCorrector::default();
-        let timeline_start = Instant::now();
-        for elapsed_ms in [0, 140, 280, 400] {
-            let frame = stylus_frame(StylusEventType::Move, 0b0000_0001, 1_000, 2_000);
-            process_at(
-                &mut corrector,
-                &frame,
-                pen_command(
-                    PenInjectionCommandKind::Update,
-                    true,
-                    false,
-                    1_000,
-                    2_000,
-                    1_000,
-                    2_000,
-                ),
-                timeline_start,
-                elapsed_ms,
-            );
-        }
-
-        let out_of_range = stylus_frame(StylusEventType::Move, 0, 1_000, 2_000);
-        process_at(
-            &mut corrector,
-            &out_of_range,
-            pen_command(
-                PenInjectionCommandKind::Update,
-                false,
-                false,
-                1_000,
-                2_000,
-                1_000,
-                2_000,
-            ),
-            timeline_start,
-            401,
-        );
-
-        let down_frame = stylus_frame(StylusEventType::Down, 0b0000_0011, 1_500, 2_500);
-        let down = pen_command(
-            PenInjectionCommandKind::Down,
-            true,
-            true,
-            1_500,
-            2_500,
-            1_500,
-            2_500,
-        );
-
-        assert_eq!(
-            process_at(
-                &mut corrector,
-                &down_frame,
-                down.clone(),
-                timeline_start,
-                700,
-            ),
-            down
         );
     }
 

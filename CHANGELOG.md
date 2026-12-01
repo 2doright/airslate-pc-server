@@ -6,6 +6,9 @@
 - fix pen and shortcut input on macOS only working when the app was launched from Terminal; the Accessibility permission now belongs to AirSlate PC Server and stays granted across updates
 - add a macOS guide for first launch, granting Accessibility, and the one-time re-grant when upgrading from 1.8.1 or earlier
 - build the CI Windows lifecycle installer with the same beta MSI version mapping as releases, so prerelease versions pass CI
+- make smart pen-down correction work when aiming with the hover cursor: a hold of at least 150 ms
+  inside a small box sets the aim, hover drift while lowering the pen (up to 200 ms) no longer
+  cancels it, the stroke starts at the held cursor position, and each landing decision is logged
 
 ## 1.8.1 - 2026-11-13
 
