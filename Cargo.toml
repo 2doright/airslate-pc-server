@@ -9,7 +9,7 @@ tauri-build = { version = "2.5.6", features = [] }
 
 [dependencies]
 local-ip-address = "0.6"
-nusb = "=0.2.7"
+nusb = "=0.2.9"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "system-proxy"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 semver = "1"
