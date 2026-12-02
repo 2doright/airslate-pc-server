@@ -447,7 +447,9 @@ jobs:
               }
             }' > latest.json
 
+      # Versions up to 1.9.0-beta.2 check releases/latest/download/latest.json.
       - name: Publish update manifest release asset
+        if: ${{ !contains(github.ref_name, '-') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -455,3 +457,60 @@ jobs:
             latest.json \
             --repo "$GITHUB_REPOSITORY" \
             --clobber
+
+      # The `updater` release holds one manifest per update channel at fixed URLs that GitHub
+      # download mirrors can proxy: stable.json describes the latest stable release and
+      # prerelease.json the highest release, stable or prerelease. A manifest only moves forward.
+      - name: Publish update channel manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! gh release view updater --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create updater \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Update channels" \
+              --notes "Update information read automatically by the in-app updater. No download needed." \
+              --prerelease \
+              --latest=false
+          fi
+
+          publish_channel() {
+            channel_manifest="$1"
+            source_manifest="$2"
+            published=$(gh release view updater \
+              --repo "$GITHUB_REPOSITORY" \
+              --json assets \
+              --jq "[.assets[].name] | index(\"$channel_manifest\") != null")
+            if [ "$published" = "true" ]; then
+              gh release download updater \
+                --repo "$GITHUB_REPOSITORY" \
+                --pattern "$channel_manifest" \
+                --output "published-$channel_manifest"
+              published_version=$(jq -r .version "published-$channel_manifest")
+              candidate_version=$(jq -r .version "$source_manifest")
+              if ! python3 .github/scripts/version-newer.py "$candidate_version" "$published_version"; then
+                echo "$channel_manifest already describes $published_version"
+                return
+              fi
+            fi
+            cp "$source_manifest" "$channel_manifest"
+            gh release upload updater \
+              "$channel_manifest" \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber
+          }
+
+          publish_channel prerelease.json latest.json
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            # The first prerelease published this way seeds the stable channel.
+            stable_release=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+            gh release download "$stable_release" \
+              --repo "$GITHUB_REPOSITORY" \
+              --pattern latest.json \
+              --output latest-stable.json
+            publish_channel stable.json latest-stable.json
+          else
+            publish_channel stable.json latest.json
+          fi

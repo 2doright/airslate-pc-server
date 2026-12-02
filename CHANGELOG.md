@@ -11,6 +11,13 @@
   cancels it, the stroke starts at the held cursor position, and each landing decision is logged
 - add a "receive prerelease updates" switch in About; when on, update checks offer the newest
   release including prereleases, and prerelease builds now publish an update manifest
+- check for and download in-app updates through the ghfast.top, gh-proxy.com, and ghproxy.net
+  GitHub download mirrors when GitHub itself cannot be reached; every package is still verified
+  against the update signing key, and installer downloads no longer share the 30-second check
+  timeout
+- serve both update channels from a dedicated `updater` release holding `stable.json` and
+  `prerelease.json`, kept current by the release workflow, instead of the GitHub API, so mirrors
+  can proxy them; each stable release still carries `latest.json` for already-installed versions
 
 ## 1.8.1 - 2026-11-13
 
