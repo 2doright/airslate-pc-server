@@ -15,8 +15,9 @@
   GitHub download mirrors when GitHub itself cannot be reached; every package is still verified
   against the update signing key, and installer downloads no longer share the 30-second check
   timeout
-- serve the prerelease update channel from a `latest-prerelease.json` asset on the latest stable
-  release instead of the GitHub API, so mirrors can proxy it
+- serve both update channels from a dedicated `updater` release holding `stable.json` and
+  `prerelease.json`, kept current by the release workflow, instead of the GitHub API, so mirrors
+  can proxy them; each stable release still carries `latest.json` for already-installed versions
 
 ## 1.8.1 - 2026-11-13
 

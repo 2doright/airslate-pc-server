@@ -12,10 +12,10 @@ use crate::{app::AppContext, config::UpdateChannel, error::AppError};
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 /// Installers are several megabytes and mirrors may transfer them at about 100 KB/s.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
-/// Assets of the latest stable release. It also carries `latest-prerelease.json`, the manifest
-/// of the highest published version, so both channels read fixed URLs that mirrors can proxy.
-const LATEST_RELEASE_DOWNLOAD: &str =
-    "https://github.com/2doright/airslate-pc-server/releases/latest/download/";
+/// The `updater` release holds one manifest per channel at fixed URLs that mirrors can proxy:
+/// `stable.json` for the latest stable release and `prerelease.json` for the highest release.
+const CHANNEL_MANIFESTS: &str =
+    "https://github.com/2doright/airslate-pc-server/releases/download/updater/";
 
 /// GitHub first, then download proxies that serve `https://{host}/{github.com URL}`. Every
 /// package is verified against the updater public key, so a source can fail but cannot
@@ -219,11 +219,11 @@ fn download_order(first: UpdateSource) -> Vec<UpdateSource> {
 
 fn channel_manifest_url(channel: UpdateChannel) -> Url {
     let manifest = match channel {
-        UpdateChannel::Stable => "latest.json",
-        UpdateChannel::Prerelease => "latest-prerelease.json",
+        UpdateChannel::Stable => "stable.json",
+        UpdateChannel::Prerelease => "prerelease.json",
     };
-    Url::parse(&format!("{LATEST_RELEASE_DOWNLOAD}{manifest}"))
-        .expect("the latest release download URL is valid")
+    Url::parse(&format!("{CHANNEL_MANIFESTS}{manifest}"))
+        .expect("the channel manifest URL is valid")
 }
 
 fn error_message(error: AppError) -> String {
@@ -235,18 +235,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn channels_read_fixed_manifests_of_the_latest_release() {
+    fn channels_read_their_manifest_from_the_updater_release() {
         let stable = channel_manifest_url(UpdateChannel::Stable);
         let prerelease = channel_manifest_url(UpdateChannel::Prerelease);
 
         assert_eq!(stable.host_str(), Some("github.com"));
         assert_eq!(
             stable.path(),
-            "/2doright/airslate-pc-server/releases/latest/download/latest.json"
+            "/2doright/airslate-pc-server/releases/download/updater/stable.json"
         );
         assert_eq!(
             prerelease.path(),
-            "/2doright/airslate-pc-server/releases/latest/download/latest-prerelease.json"
+            "/2doright/airslate-pc-server/releases/download/updater/prerelease.json"
         );
     }
 
