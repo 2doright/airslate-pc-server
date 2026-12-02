@@ -23,10 +23,6 @@ const AUTOSTART_ARG: &str = "--autostart";
 struct WindowRequests(mpsc::Sender<()>);
 
 pub fn run() -> Result<(), AppError> {
-    // Update checks and the release list share one process-wide TLS provider.
-    rustls::crypto::ring::default_provider()
-        .install_default()
-        .map_err(|_| AppError::Startup("TLS crypto provider is already installed"))?;
     let launched_via_autostart = is_autostart(env::args());
     let (window_sender, window_receiver) = mpsc::channel();
     // Acquire the instance lock before initializing input, USB, or network services.

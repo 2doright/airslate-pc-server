@@ -455,3 +455,33 @@ jobs:
             latest.json \
             --repo "$GITHUB_REPOSITORY" \
             --clobber
+
+      # The prerelease update channel reads latest-prerelease.json from the latest stable
+      # release: a fixed releases/latest/download URL that GitHub download mirrors can proxy.
+      # It always describes the highest published version, stable or prerelease.
+      - name: Publish prerelease channel manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          channel_release=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          has_channel_manifest=$(gh release view "$channel_release" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json assets \
+            --jq '[.assets[].name] | index("latest-prerelease.json") != null')
+          if [ "$has_channel_manifest" = "true" ]; then
+            gh release download "$channel_release" \
+              --repo "$GITHUB_REPOSITORY" \
+              --pattern latest-prerelease.json \
+              --output published-prerelease.json
+            published_version=$(jq -r .version published-prerelease.json)
+            if ! python3 .github/scripts/version-newer.py "$version" "$published_version"; then
+              echo "latest-prerelease.json on $channel_release already describes $published_version"
+              exit 0
+            fi
+          fi
+          cp latest.json latest-prerelease.json
+          gh release upload "$channel_release" \
+            latest-prerelease.json \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
