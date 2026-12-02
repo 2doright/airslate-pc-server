@@ -387,7 +387,6 @@ jobs:
           fi
 
       - name: Generate update manifest
-        if: ${{ !contains(github.ref_name, '-') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -449,7 +448,6 @@ jobs:
             }' > latest.json
 
       - name: Publish update manifest release asset
-        if: ${{ !contains(github.ref_name, '-') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

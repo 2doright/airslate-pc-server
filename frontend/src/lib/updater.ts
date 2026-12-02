@@ -1,49 +1,47 @@
 import { getVersion } from '@tauri-apps/api/app';
-import {
-  check,
-  type DownloadEvent,
-  type Update,
-} from '@tauri-apps/plugin-updater';
-import { relaunch } from '@tauri-apps/plugin-process';
+import { Channel, invoke } from '@tauri-apps/api/core';
 
 export interface AppUpdateInfo {
   currentVersion: string;
   availableVersion: string;
   notes: string;
-  pubDate: string | null;
+}
+
+export interface UpdateDownloadProgress {
+  downloadedBytes: number;
+  contentLength: number | null;
+}
+
+interface AppUpdateDto {
+  currentVersion: string;
+  version: string;
+  notes: string;
 }
 
 export async function getCurrentAppVersion(): Promise<string> {
   return getVersion();
 }
 
-export async function checkForAppUpdate(): Promise<{ update: Update | null; info: AppUpdateInfo }> {
+/** Checks the update channel saved in settings; the app keeps the found update for installing. */
+export async function checkForAppUpdate(): Promise<{ available: boolean; info: AppUpdateInfo }> {
   const currentVersion = await getCurrentAppVersion();
-  const update = await check({ timeout: 30_000 });
+  const update = await invoke<AppUpdateDto | null>('check_app_update');
 
   return {
-    update,
+    available: update !== null,
     info: {
       currentVersion: update?.currentVersion ?? currentVersion,
       availableVersion: update?.version ?? currentVersion,
-      notes: update?.body ?? '',
-      pubDate: update?.date ?? null,
+      notes: update?.notes ?? '',
     },
   };
 }
 
-export async function installAppUpdate(
-  update: Update,
-  onEvent: (event: DownloadEvent) => void,
-): Promise<void> {
-  await update.downloadAndInstall(onEvent);
-  await relaunch();
-}
-
-export async function closeAppUpdate(update: Update | null): Promise<void> {
-  if (update) {
-    await update.close();
-  }
+/** Downloads, verifies and installs the checked update, then the app restarts itself. */
+export async function installAppUpdate(onProgress: (progress: UpdateDownloadProgress) => void): Promise<void> {
+  const progress = new Channel<UpdateDownloadProgress>();
+  progress.onmessage = onProgress;
+  await invoke('install_app_update', { onProgress: progress });
 }
 
 export function updateErrorMessage(error: unknown): string {

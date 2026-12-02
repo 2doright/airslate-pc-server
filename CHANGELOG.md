@@ -9,6 +9,8 @@
 - make smart pen-down correction work when aiming with the hover cursor: a hold of at least 150 ms
   inside a small box sets the aim, hover drift while lowering the pen (up to 200 ms) no longer
   cancels it, the stroke starts at the held cursor position, and each landing decision is logged
+- add a "receive prerelease updates" switch in About; when on, update checks offer the newest
+  release including prereleases, and prerelease builds now publish an update manifest
 
 ## 1.8.1 - 2026-11-13
 

@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 export type HoverMovePolicyLevel = 0 | 1 | 2 | 3;
 export type PointerOutput = 'pen' | 'mouse';
+export type UpdateChannel = 'stable' | 'prerelease';
 
 export interface ShortcutPresetDto {
   id: string;
@@ -66,6 +67,7 @@ export interface PressureCurveDto {
 export interface AppBootstrapDto {
   distribution: 'installed' | 'portable' | 'appImage';
   updaterSupported: boolean;
+  updateChannel: UpdateChannel;
   configVersion: number;
   launchAtStartup: boolean;
   showLaunchAtStartupOnMainPage: boolean;
@@ -191,6 +193,10 @@ export async function setPreemptPreviousStroke(enabled: boolean) {
 
 export async function setPreciseAnchorCorrectionEnabled(enabled: boolean) {
   return invoke('set_precise_anchor_correction_enabled', { enabled });
+}
+
+export async function setUpdateChannel(channel: UpdateChannel) {
+  return invoke('set_update_channel', { channel });
 }
 
 export async function setPointerOutput(output: PointerOutput) {
