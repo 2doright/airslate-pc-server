@@ -470,8 +470,8 @@ jobs:
             gh release create updater \
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
-              --title "应用内更新信息" \
-              --notes "此发布仅存放应用内更新所需的信息，由应用自动读取，无需下载。" \
+              --title "Update channels" \
+              --notes "Update information read automatically by the in-app updater. No download needed." \
               --prerelease \
               --latest=false
           fi
