@@ -1,6 +1,6 @@
 [package]
 name = "airslate_pc_server"
-version = "1.9.0-beta.2"
+version = "1.9.0-beta.3"
 edition = "2024"
 default-run = "airslate_pc_server"
 
@@ -10,12 +10,14 @@ tauri-build = { version = "2.5.6", features = [] }
 [dependencies]
 local-ip-address = "0.6"
 nusb = "=0.2.7"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+semver = "1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tauri = { version = "2.12", features = ["tray-icon"] }
 tauri-plugin-autostart = "2.5.1"
 tauri-plugin-opener = "2"
-tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-updater = "2"
 tauri-plugin-window-state = "2"

@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{
-    config::{Config, HoverMovePolicy, PointerOutput, PressureCurve, UsbInterface},
+    config::{Config, HoverMovePolicy, PointerOutput, PressureCurve, UpdateChannel, UsbInterface},
     error::AppError,
     session::SharedSessionService,
     shortcut::{
@@ -301,6 +301,27 @@ mod tests {
         );
 
         let _ = fs::remove_file(config_path);
+    }
+
+    #[test]
+    fn set_update_channel_persists() {
+        let config_path = test_config_path("update_channel_round_trip");
+        let runtime = AppRuntime::new(
+            config_path.clone(),
+            Config::default(),
+            test_workspace(),
+            SessionService::shared(),
+        );
+
+        runtime
+            .set_update_channel(UpdateChannel::Prerelease)
+            .expect("update channel should persist");
+        assert_eq!(
+            Config::load(&config_path)
+                .expect("saved config should load")
+                .update_channel,
+            UpdateChannel::Prerelease
+        );
     }
 
     #[test]
@@ -790,6 +811,16 @@ impl AppRuntime {
         config.save(&self.config_path)?;
         self.input_processing_settings.set_pointer_output(output);
         Ok(())
+    }
+
+    pub fn set_update_channel(&self, channel: UpdateChannel) -> Result<(), AppError> {
+        let mut config = self
+            .config
+            .lock()
+            .map_err(|_| AppError::StatePoisoned("config"))?;
+        config.update_channel = channel;
+        config.normalize();
+        config.save(&self.config_path)
     }
 
     pub fn set_precise_anchor_correction_enabled(&self, enabled: bool) -> Result<(), AppError> {

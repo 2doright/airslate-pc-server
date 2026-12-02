@@ -10,7 +10,8 @@ use super::local_ip::lan_ipv4_values;
 use crate::{
     app::AppContext,
     config::{
-        HoverMovePolicy, PointerOutput, PressureCurve, PressureCurveControlPoint, UsbInterface,
+        HoverMovePolicy, PointerOutput, PressureCurve, PressureCurveControlPoint, UpdateChannel,
+        UsbInterface,
     },
     error::AppError,
     shortcut::{KeyCode, RadialInnerBindings, SpecialAction},
@@ -232,6 +233,15 @@ pub fn set_precise_anchor_correction_enabled(
     state
         .runtime
         .set_precise_anchor_correction_enabled(enabled)
+        .map_err(error_message)
+}
+
+#[tauri::command]
+pub fn set_update_channel(state: State<'_, AppContext>, channel: String) -> Result<(), String> {
+    let channel = parse_update_channel(&channel)?;
+    state
+        .runtime
+        .set_update_channel(channel)
         .map_err(error_message)
 }
 
@@ -461,6 +471,14 @@ fn parse_pointer_output(output: &str) -> Result<PointerOutput, String> {
     Ok(parsed)
 }
 
+fn parse_update_channel(channel: &str) -> Result<UpdateChannel, String> {
+    match channel {
+        "stable" => Ok(UpdateChannel::Stable),
+        "prerelease" => Ok(UpdateChannel::Prerelease),
+        _ => Err(format!("未知的更新通道：{channel}")),
+    }
+}
+
 fn error_message(error: AppError) -> String {
     error.to_string()
 }
@@ -468,6 +486,16 @@ fn error_message(error: AppError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_update_channel_accepts_both_channels() {
+        assert_eq!(parse_update_channel("stable"), Ok(UpdateChannel::Stable));
+        assert_eq!(
+            parse_update_channel("prerelease"),
+            Ok(UpdateChannel::Prerelease)
+        );
+        assert!(parse_update_channel("beta").is_err());
+    }
 
     #[test]
     fn parse_pointer_output_accepts_pen_and_enforces_platform_support_for_mouse() {

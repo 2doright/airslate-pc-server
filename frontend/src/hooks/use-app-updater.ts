@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DownloadEvent, Update } from '@tauri-apps/plugin-updater';
 import {
   checkForAppUpdate,
-  closeAppUpdate,
   getCurrentAppVersion,
   installAppUpdate,
   updateErrorMessage,
   type AppUpdateInfo,
+  type UpdateDownloadProgress,
 } from '../lib/updater';
 
 export type AppDistribution = 'installed' | 'portable' | 'appImage';
@@ -29,19 +28,9 @@ export function useAppUpdater(distribution: AppDistribution | undefined, support
   const [info, setInfo] = useState<AppUpdateInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
-  const [update, setUpdate] = useState<Update | null>(null);
-  const updateRef = useRef<Update | null>(null);
+  const [available, setAvailable] = useState(false);
   const initialCheckStarted = useRef(false);
   const busyRef = useRef(false);
-
-  const replaceUpdate = useCallback(async (next: Update | null) => {
-    const previous = updateRef.current;
-    updateRef.current = next;
-    setUpdate(next);
-    if (previous && previous !== next) {
-      await closeAppUpdate(previous);
-    }
-  }, []);
 
   const checkForUpdates = useCallback(async () => {
     if (!supported || busyRef.current) return;
@@ -53,50 +42,39 @@ export function useAppUpdater(distribution: AppDistribution | undefined, support
 
     try {
       const result = await checkForAppUpdate();
-      await replaceUpdate(result.update);
       setCurrentVersion(result.info.currentVersion);
       setInfo(result.info);
-      setPhase(result.update ? 'available' : 'up-to-date');
+      setAvailable(result.available);
+      setPhase(result.available ? 'available' : 'up-to-date');
     } catch (reason) {
       setPhase('error');
       setError(updateErrorMessage(reason));
     } finally {
       busyRef.current = false;
     }
-  }, [replaceUpdate, supported]);
+  }, [supported]);
 
   const installUpdateNow = useCallback(async () => {
-    if (!supported || !update || distribution === 'portable' || busyRef.current) return;
+    if (!supported || !available || distribution === 'portable' || busyRef.current) return;
     busyRef.current = true;
 
     setPhase('installing');
     setError(null);
     setProgress(null);
-    let contentLength: number | undefined;
-    let downloadedBytes = 0;
 
-    const onEvent = (event: DownloadEvent) => {
-      if (event.event === 'Started') {
-        contentLength = event.data.contentLength;
-        downloadedBytes = 0;
-        setProgress(contentLength ? 0 : null);
-      } else if (event.event === 'Progress') {
-        downloadedBytes += event.data.chunkLength;
-        setProgress(contentLength ? Math.min(downloadedBytes / contentLength, 1) : null);
-      } else {
-        setProgress(1);
-      }
+    const onProgress = ({ downloadedBytes, contentLength }: UpdateDownloadProgress) => {
+      setProgress(contentLength ? Math.min(downloadedBytes / contentLength, 1) : null);
     };
 
     try {
-      await installAppUpdate(update, onEvent);
+      await installAppUpdate(onProgress);
     } catch (reason) {
       setPhase('error');
       setError(updateErrorMessage(reason));
     } finally {
       busyRef.current = false;
     }
-  }, [distribution, supported, update]);
+  }, [available, distribution, supported]);
 
   useEffect(() => {
     void getCurrentAppVersion().then(setCurrentVersion).catch(() => undefined);
@@ -110,11 +88,6 @@ export function useAppUpdater(distribution: AppDistribution | undefined, support
     }, 1_500);
     return () => window.clearTimeout(timer);
   }, [checkForUpdates, distribution, supported]);
-
-  useEffect(() => () => {
-    const current = updateRef.current;
-    if (current) void closeAppUpdate(current);
-  }, []);
 
   return {
     supported,

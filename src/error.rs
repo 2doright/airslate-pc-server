@@ -50,6 +50,14 @@ pub enum AppError {
     MacosInputPermissionDenied,
     #[error("shortcut preset failed: {0}")]
     ShortcutPreset(String),
+    #[error("release list request failed: {0}")]
+    ReleaseList(#[from] reqwest::Error),
+    #[error("no published release carries an update manifest")]
+    UpdateManifestMissing,
+    #[error("app update failed: {0}")]
+    Updater(#[from] tauri_plugin_updater::Error),
+    #[error("no update is waiting to be installed; check for updates first")]
+    NoPendingUpdate,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[error("shortcut key {key} is not supported on {platform}")]
     UnsupportedShortcutKey {

@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { AppWindow, Cable, CircleHelp, Crosshair, Eye, ExternalLink, Gauge, Map, MessagesSquare, MousePointer, Power, ScanLine, Star } from 'lucide-react';
+import { AppWindow, Cable, CircleHelp, Crosshair, Eye, ExternalLink, FlaskConical, Gauge, Map, MessagesSquare, MousePointer, Power, ScanLine, Star } from 'lucide-react';
 import foregroundIcon from '../assets/foreground.png';
 import { Switch, TextInput } from './ui';
 import { UsbScanDialog } from './usb-scan-dialog';
-import { setHoverMovePolicy, setLaunchAtStartup, setLatestContactMoveOnly, setLatestContactMoveToleranceMs, setPointerOutput, setPreciseAnchorCorrectionEnabled, setPreemptPreviousStroke, setUsbInterface, type AppBootstrapDto, type HoverMovePolicyLevel } from '../lib/tauri';
+import { setHoverMovePolicy, setLaunchAtStartup, setLatestContactMoveOnly, setLatestContactMoveToleranceMs, setPointerOutput, setPreciseAnchorCorrectionEnabled, setPreemptPreviousStroke, setUpdateChannel, setUsbInterface, type AppBootstrapDto, type HoverMovePolicyLevel } from '../lib/tauri';
 import type { AppUpdaterState } from '../hooks/use-app-updater';
 
 type SettingsTab = 'general' | 'advanced' | 'about';
@@ -267,6 +267,21 @@ export function SettingsPage(props: {
               </div>
             </div>
             <AboutUpdateSection updater={props.updater} />
+            {props.updater.supported ? (
+              <div className="settings-toggle-list">
+                <SettingsToggleRow
+                  icon={<FlaskConical aria-hidden="true" />}
+                  title="接收测试版更新"
+                  description="开启后检查更新也会提供测试版，可提前体验新功能，但可能不够稳定。关闭后只提供正式版，已安装的测试版会保留到更新的正式版发布。"
+                  checked={props.data.updateChannel === 'prerelease'}
+                  disabled={props.busyKey === 'update-channel' || props.updater.phase === 'installing'}
+                  onChange={(enabled) => void props.runAction('update-channel', async () => {
+                    await setUpdateChannel(enabled ? 'prerelease' : 'stable');
+                    await props.updater.checkForUpdates();
+                  })}
+                />
+              </div>
+            ) : null}
             <div className="settings-about-community">
               <button type="button" className="settings-about-community__item" onClick={props.onOpenGithub}>
                 <Star aria-hidden="true" />

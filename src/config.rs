@@ -168,6 +168,17 @@ impl TryFrom<u8> for PointerOutput {
     }
 }
 
+/// Which published releases the in-app updater offers.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateChannel {
+    /// Only stable releases.
+    #[default]
+    Stable,
+    /// The newest release, stable or prerelease.
+    Prerelease,
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum HoverMovePolicy {
@@ -225,6 +236,7 @@ pub struct Config {
     pub preempt_previous_stroke: bool,
     pub precise_anchor_correction_enabled: bool,
     pub pointer_output: PointerOutput,
+    pub update_channel: UpdateChannel,
     pub wired_connection_enabled: bool,
     pub usb_interface: UsbInterface,
     pub selected_monitor_id: Option<String>,
@@ -250,6 +262,7 @@ impl Default for Config {
             preempt_previous_stroke: false,
             precise_anchor_correction_enabled: false,
             pointer_output: PointerOutput::default(),
+            update_channel: UpdateChannel::default(),
             wired_connection_enabled: true,
             usb_interface: UsbInterface::default(),
             selected_monitor_id: None,
@@ -529,6 +542,31 @@ mod tests {
         let restored = toml::from_str::<Config>(&old_raw).expect("old config should deserialize");
 
         assert!(!restored.precise_anchor_correction_enabled);
+    }
+
+    #[test]
+    fn update_channel_defaults_to_stable_and_round_trips() {
+        let defaults = Config::default();
+        assert_eq!(defaults.update_channel, UpdateChannel::Stable);
+
+        let mut configured = defaults;
+        configured.update_channel = UpdateChannel::Prerelease;
+        let raw = toml::to_string(&configured).expect("config should serialize");
+        assert!(raw.contains("update_channel = \"prerelease\""));
+        let restored = toml::from_str::<Config>(&raw).expect("config should deserialize");
+        assert_eq!(restored.update_channel, UpdateChannel::Prerelease);
+    }
+
+    #[test]
+    fn old_config_stays_on_the_stable_update_channel() {
+        let config = Config::default();
+        let raw = toml::to_string_pretty(&config).expect("config should serialize");
+        let mut table = toml::from_str::<toml::Table>(&raw).expect("config should be a table");
+        table.remove("update_channel");
+        let old_raw = toml::to_string(&table).expect("old config should serialize");
+        let restored = toml::from_str::<Config>(&old_raw).expect("old config should deserialize");
+
+        assert_eq!(restored.update_channel, UpdateChannel::Stable);
     }
 
     #[test]
