@@ -3,7 +3,8 @@ updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    rebase-strategy: disabled
     open-pull-requests-limit: 5
     labels:
       - dependencies
@@ -20,7 +21,8 @@ updates:
   - package-ecosystem: npm
     directory: /frontend
     schedule:
-      interval: weekly
+      interval: monthly
+    rebase-strategy: disabled
     open-pull-requests-limit: 5
     labels:
       - dependencies
@@ -38,6 +40,7 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    rebase-strategy: disabled
     open-pull-requests-limit: 5
     labels:
       - dependencies
