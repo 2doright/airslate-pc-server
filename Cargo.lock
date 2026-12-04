@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "airslate_pc_server"
-version = "1.9.0-beta.3"
+version = "2.0.0-beta.1"
 dependencies = [
  "input-linux",
  "local-ip-address",
