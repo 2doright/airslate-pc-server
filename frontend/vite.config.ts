@@ -1,6 +1,5 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
 
 const host = process.env.TAURI_DEV_HOST;
 const tauriPlatform = process.env.TAURI_ENV_PLATFORM;
@@ -11,7 +10,7 @@ const buildTarget =
 
 export default defineConfig(({ command }) => ({
   clearScreen: false,
-  plugins: [react(), tailwindcss()],
+  plugins: [react()],
   base: command === 'serve' ? '/' : './',
   server: {
     port: 5173,

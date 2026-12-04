@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowUp, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { ActionDto, AppBootstrapDto, BindingDto, RadialInnerBindingsPayload, RadialInnerSlotId } from '../lib/tauri';
 import {
   createShortcutPreset,
@@ -9,10 +10,10 @@ import {
   setBindingSpecialAction,
   setRadialInnerBindings,
   setRadialInnerEnabled,
-  setRadialOuterSlot,
 } from '../lib/tauri';
-import { RadialMenuVisual, orderRadialSlots, radialDirectionLabel } from './radial-menu-visual';
-import { Badge, Button, KeyToken, Panel, PanelHeader, SelectField, Switch, TextInput } from './ui';
+import { cn } from '../lib/cn';
+import { RadialMenuVisual, orderRadialSlots, radialDirectionAngle, radialDirectionLabel } from './radial-menu-visual';
+import { Badge, Button, Card, IconButton, KeyToken, Row, Section, SelectField, Switch, TextInput, useDismiss } from './ui';
 
 export type RecordingMode = 'single' | 'multi';
 
@@ -24,28 +25,98 @@ type RunAction = (key: string, action: () => Promise<unknown>) => Promise<void>;
 
 const DEFAULT_PRESET_ID = 'default';
 
-function PresetDeleteIcon() {
+/** Preset switcher shown in the toolbar while the shortcuts page is open. */
+export function PresetControls(props: {
+  data: AppBootstrapDto;
+  busyKey: string | null;
+  newPresetName: string;
+  setNewPresetName: (value: string) => void;
+  runAction: RunAction;
+}) {
+  const [creating, setCreating] = useState(false);
+  const createRef = useRef<HTMLDivElement>(null);
+  useDismiss(createRef, creating, () => setCreating(false));
+  const activePreset = props.data.presets.find((preset) => preset.active);
+
+  const create = () => {
+    const value = props.newPresetName.trim();
+    if (!value) return;
+    setCreating(false);
+    void props.runAction('preset:create', async () => {
+      await createShortcutPreset(value);
+      props.setNewPresetName('');
+    });
+  };
+
   return (
-    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 7h16" />
-      <path d="M9 4h6" />
-      <path d="M10 11v5" />
-      <path d="M14 11v5" />
-      <path d="M6 7l1 12h10l1-12" />
-    </svg>
+    <div className="preset-controls">
+      <SelectField
+        className="preset-controls__select"
+        ariaLabel="当前快捷键预设"
+        value={props.data.activePresetId}
+        disabled={props.busyKey === 'preset:select'}
+        options={props.data.presets.map((preset) => ({
+          value: preset.id,
+          label: preset.name,
+          action: preset.id === DEFAULT_PRESET_ID ? undefined : {
+            ariaLabel: `删除预设 ${preset.name}`,
+            disabled: props.busyKey === `preset:delete:${preset.id}`,
+            icon: <Trash2 />,
+            onClick: () => void props.runAction(`preset:delete:${preset.id}`, () => deleteShortcutPreset(preset.id)),
+          },
+        }))}
+        onChange={(value) => void props.runAction('preset:select', () => selectShortcutPreset(value))}
+      />
+      <IconButton
+        label="恢复默认"
+        disabled={!activePreset || props.busyKey === `preset:reset:${activePreset.id}`}
+        onClick={() => {
+          if (!activePreset) return;
+          void props.runAction(`preset:reset:${activePreset.id}`, () => resetShortcutPreset(activePreset.id));
+        }}
+      >
+        <RotateCcw />
+      </IconButton>
+      <div className="popover-anchor" ref={createRef}>
+        <Button size="sm" aria-expanded={creating} onClick={() => setCreating((value) => !value)}>
+          <Plus aria-hidden="true" />
+          新建预设
+        </Button>
+        {creating ? (
+          <form
+            className="popover popover--end popover--form"
+            aria-label="新建预设"
+            onSubmit={(event) => {
+              event.preventDefault();
+              create();
+            }}
+          >
+            <label className="field-label" htmlFor="new-preset-name">预设名称</label>
+            <TextInput
+              id="new-preset-name"
+              autoFocus
+              value={props.newPresetName}
+              placeholder="例如：Photoshop"
+              onChange={(event) => props.setNewPresetName(event.target.value)}
+            />
+            <div className="popover__actions">
+              <Button size="sm" tone="ghost" onClick={() => setCreating(false)}>取消</Button>
+              <Button size="sm" tone="primary" type="submit" disabled={!props.newPresetName.trim() || props.busyKey === 'preset:create'}>创建</Button>
+            </div>
+          </form>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
 export function ShortcutsPage(props: {
   data: AppBootstrapDto;
   busyKey: string | null;
-  newPresetName: string;
-  setNewPresetName: (value: string) => void;
   runAction: RunAction;
   recordingTarget: RecordingTarget | null;
   setRecordingTarget: (value: RecordingTarget | null) => void;
 }) {
-  const activePreset = props.data.presets.find((preset) => preset.active);
   const radialBinding = props.data.effectiveBindings.find(
     (row) =>
       (row.id === 'gesture:two_pan' || row.id === 'gesture:three_pan') &&
@@ -54,75 +125,35 @@ export function ShortcutsPage(props: {
   const sections = useBindingSections(props.data.effectiveBindings);
 
   return (
-    <div className="shortcuts-layout">
-      <Panel className="profile-panel">
-        <PanelHeader title="快捷键预设" action={activePreset ? <Badge tone="success">{activePreset.name}</Badge> : null} />
-        <div className="profile-grid">
-          <label className="field-block">
-            <span>当前预设</span>
-            <SelectField
-              value={props.data.activePresetId}
-              disabled={props.busyKey === 'preset:select'}
-              options={props.data.presets.map((preset) => ({
-                value: preset.id,
-                label: preset.name,
-                action: {
-                  ariaLabel: `删除预设 ${preset.name}`,
-                  disabled: preset.id === DEFAULT_PRESET_ID || props.busyKey === `preset:delete:${preset.id}`,
-                  icon: <PresetDeleteIcon />,
-                  onClick: () => {
-                    if (preset.id === DEFAULT_PRESET_ID) return;
-                    void props.runAction(`preset:delete:${preset.id}`, () => deleteShortcutPreset(preset.id));
-                  },
-                },
-              }))}
-              onChange={(value) => {
-                void props.runAction('preset:select', () => selectShortcutPreset(value));
-              }}
-            />
-          </label>
-
-          <label className="field-block profile-restore">
-            <span aria-hidden="true" style={{ visibility: 'hidden' }}>占位</span>
-            <Button
-              type="button"
-              tone="ghost"
-              disabled={!activePreset || props.busyKey === `preset:reset:${activePreset?.id ?? ''}`}
-              onClick={() => {
-                if (!activePreset) return;
-                void props.runAction(`preset:reset:${activePreset.id}`, () => resetShortcutPreset(activePreset.id));
-              }}
-            >
-              恢复默认
-            </Button>
-          </label>
-
-          <label className="field-block">
-            <span>新建预设</span>
-            <div className="inline-form">
-              <TextInput value={props.newPresetName} onChange={(event) => props.setNewPresetName(event.target.value)} placeholder="输入名称" />
-              <Button
-                type="button"
-                tone="primary"
-                disabled={props.busyKey === 'preset:create'}
-                onClick={() => {
-                  const value = props.newPresetName.trim();
-                  if (!value) return;
-                  void props.runAction('preset:create', async () => {
-                    await createShortcutPreset(value);
-                    props.setNewPresetName('');
-                  });
-                }}
-              >
-                创建
-              </Button>
+    <div className="page">
+      <Section title="手势与按键" description="点击按键区域后按下组合键即可录入；平移手势可切换为径向菜单。">
+        <Card className="binding-table">
+          {sections.map((section) => (
+            <div key={section.key} className="binding-table__row">
+              <div className="binding-table__category">
+                <h3>{section.title}</h3>
+                {section.badge ? <Badge>{section.badge}</Badge> : null}
+              </div>
+              <div className="binding-table__cells">
+                {section.rows.map((row) => (
+                  <BindingCell
+                    key={row.id}
+                    group={section.title}
+                    row={row}
+                    busyKey={props.busyKey}
+                    runAction={props.runAction}
+                    recordingTarget={props.recordingTarget}
+                    setRecordingTarget={props.setRecordingTarget}
+                  />
+                ))}
+              </div>
             </div>
-          </label>
-        </div>
-      </Panel>
+          ))}
+        </Card>
+      </Section>
 
       {radialBinding?.currentAction.kind === 'advanced' ? (
-        <RadialMenuPanel
+        <RadialMenuSection
           action={radialBinding.currentAction}
           busyKey={props.busyKey}
           runAction={props.runAction}
@@ -130,26 +161,11 @@ export function ShortcutsPage(props: {
           setRecordingTarget={props.setRecordingTarget}
         />
       ) : null}
-
-      <div className="binding-section-stack">
-        {sections.map((section) => (
-          <Panel key={section.key} variant="tight" className={`binding-section-panel binding-section-panel--${section.key}`}>
-            <PanelHeader title={section.title} />
-            <BindingList
-              rows={section.rows}
-              busyKey={props.busyKey}
-              runAction={props.runAction}
-              recordingTarget={props.recordingTarget}
-              setRecordingTarget={props.setRecordingTarget}
-            />
-          </Panel>
-        ))}
-      </div>
     </div>
   );
 }
 
-function RadialMenuPanel(props: {
+function RadialMenuSection(props: {
   action: Extract<ActionDto, { kind: 'advanced' }>;
   busyKey: string | null;
   runAction: RunAction;
@@ -157,18 +173,16 @@ function RadialMenuPanel(props: {
   setRecordingTarget: (value: RecordingTarget | null) => void;
 }) {
   const [activeSlot, setActiveSlot] = useState<number | null>(null);
+  const slotsRef = useRef<HTMLDivElement>(null);
   const orderedSlots = orderRadialSlots(props.action.radialOuterSlots);
-
-  const innerEnabledBusy = props.busyKey === 'radial:inner-enabled';
+  useDismiss(slotsRef, props.recordingTarget?.kind === 'radialOuter', () => props.setRecordingTarget(null));
 
   return (
-    <Panel variant="hero" className="radial-panel">
-      <PanelHeader
-        title={<>
-          径向菜单 <Badge tone="accent">在平移类手势中配置</Badge> <Badge tone={props.action.radialInnerEnabled ? 'success' : 'warning'}>{props.action.radialInnerEnabled ? '内环已启用' : '内环已关闭'}</Badge>
-        </>}
-      />
-      <div className="radial-editor-layout">
+    <Section
+      title="径向菜单"
+      description="由平移手势唤出。内环键位可拖动互换，外环 8 个方向可分别录入组合键。"
+    >
+      <Card className="radial">
         <RadialMenuVisual
           action={props.action}
           innerEnabled={props.action.radialInnerEnabled}
@@ -180,182 +194,150 @@ function RadialMenuPanel(props: {
             void props.runAction('radial:inner', () => setRadialInnerBindings(payload));
           }}
         />
-        <div className="radial-slot-editor" aria-label="外环方向设置">
-          {orderedSlots.map((slot) => {
-            const editingBusyKey = `radial:outer:${slot.index}`;
-            const isRecording = props.recordingTarget?.kind === 'radialOuter' && props.recordingTarget.index === slot.index;
-            return (
-              <button
-                key={slot.index}
-                type="button"
-                className={[
-                  activeSlot === slot.index || isRecording ? 'radial-editor-row radial-editor-row--active' : 'radial-editor-row',
-                  radialSlotGridClass(slot.index),
-                ].join(' ')}
-                disabled={props.busyKey === editingBusyKey}
-                onMouseEnter={() => setActiveSlot(slot.index)}
-                onMouseLeave={() => setActiveSlot(null)}
-                onFocus={() => setActiveSlot(slot.index)}
-                onBlur={() => setActiveSlot(null)}
-                onClick={() => {
-                  props.setRecordingTarget(
-                    isRecording ? null : { kind: 'radialOuter', index: slot.index, busyKey: editingBusyKey, mode: 'multi' },
-                  );
-                }}
-              >
-                <span className="radial-editor-row__angle">{radialDirectionLabel(slot.index)}</span>
-                <span className="radial-editor-row__state key-row">
-                  {isRecording ? (
-                    <>
-                      <KeyToken>等待按键…</KeyToken>
-                      <KeyToken soft>再次点击取消</KeyToken>
-                    </>
-                  ) : slot.keys.length > 0 ? (
-                    slot.keys.map((key) => <KeyToken key={`${slot.index}:${key}`}>{key}</KeyToken>)
-                  ) : (
-                    <KeyToken soft>点击录入</KeyToken>
-                  )}
-                </span>
-              </button>
-            );
-          })}
-          <div className="radial-editor-center">
-            <div className="radial-editor-center__copy">
-              <div className="radial-editor-center__label">内环启用</div>
-              <div className="radial-editor-center__hint">关闭后触发径向菜单的平移手势将直接作用于外环</div>
-            </div>
-            <Switch
-              className="radial-inner-switch"
-              checked={props.action.radialInnerEnabled}
-              disabled={innerEnabledBusy}
-              ariaLabel="切换径向菜单内环"
-              onChange={(enabled) => void props.runAction('radial:inner-enabled', () => setRadialInnerEnabled(enabled))}
-            />
+        <div className="radial__editor">
+          <div className="radial__slots" aria-label="外环方向设置" ref={slotsRef}>
+            {orderedSlots.map((slot) => {
+              const busyKey = `radial:outer:${slot.index}`;
+              const isRecording = props.recordingTarget?.kind === 'radialOuter' && props.recordingTarget.index === slot.index;
+              return (
+                <button
+                  key={slot.index}
+                  type="button"
+                  className={cn('radial-slot', (activeSlot === slot.index || isRecording) && 'radial-slot--active', isRecording && 'radial-slot--recording')}
+                  disabled={props.busyKey === busyKey}
+                  onMouseEnter={() => setActiveSlot(slot.index)}
+                  onMouseLeave={() => setActiveSlot(null)}
+                  onFocus={() => setActiveSlot(slot.index)}
+                  onBlur={() => setActiveSlot(null)}
+                  onClick={() => props.setRecordingTarget(isRecording ? null : { kind: 'radialOuter', index: slot.index, busyKey, mode: 'multi' })}
+                >
+                  <ArrowUp className="radial-slot__arrow" style={{ transform: `rotate(${radialDirectionAngle(slot.index) + 90}deg)` }} aria-hidden="true" />
+                  <span className="radial-slot__label">{radialDirectionLabel(slot.index)}</span>
+                  <span className="key-row">
+                    <KeyTokens recording={isRecording} keys={slot.keys} placeholder="未设置" />
+                  </span>
+                </button>
+              );
+            })}
           </div>
+          <Row
+            className="radial__inner-toggle"
+            title="启用内环"
+            description="关闭后触发径向菜单的平移手势将直接作用于外环。"
+            control={(
+              <Switch
+                checked={props.action.radialInnerEnabled}
+                disabled={props.busyKey === 'radial:inner-enabled'}
+                ariaLabel="启用径向菜单内环"
+                onChange={(enabled) => void props.runAction('radial:inner-enabled', () => setRadialInnerEnabled(enabled))}
+              />
+            )}
+          />
         </div>
-      </div>
-    </Panel>
+      </Card>
+    </Section>
   );
 }
 
-function BindingList(props: {
-  rows: BindingDto[];
-  busyKey: string | null;
-  runAction: RunAction;
-  recordingTarget: RecordingTarget | null;
-  setRecordingTarget: (value: RecordingTarget | null) => void;
-}) {
-  return (
-    <div className={`binding-grid binding-grid--count-${Math.min(props.rows.length, 4)}`}>
-      {props.rows.map((row) => (
-        <BindingItem key={row.id} row={row} {...props} />
-      ))}
-    </div>
-  );
-}
-
-function BindingItem(props: {
+function BindingCell(props: {
+  group: string;
   row: BindingDto;
   busyKey: string | null;
   runAction: RunAction;
   recordingTarget: RecordingTarget | null;
   setRecordingTarget: (value: RecordingTarget | null) => void;
 }) {
-  const editingBusyKey = `binding:keys:${props.row.id}`;
+  const rowRef = useRef<HTMLDivElement>(null);
+  const busyKey = `binding:keys:${props.row.id}`;
   const canEditKeys = Boolean(props.row.editableKeys);
   const canOpenEditor = canEditKeys || props.row.specialActions.length > 0;
   const isRecording = props.recordingTarget?.kind === 'binding' && props.recordingTarget.bindingId === props.row.id;
-  const tokens = canEditKeys ? (props.row.editableKeys ?? []) : actionKeys(props.row.currentAction);
-  const displayTokens = gestureDisplayTokens(props.row, tokens);
+  const keys = canEditKeys ? (props.row.editableKeys ?? []) : actionKeys(props.row.currentAction);
+  const special = props.row.specialActions.find((option) => option.id === props.row.activeSpecialAction && option.id !== 'none');
+  const label = bindingDisplayLabel(props.row);
+  const current = [...keys, ...(special ? [special.label] : [])].join(' + ')
+    || (canEditKeys ? '点击录入' : actionTitle(props.row.currentAction));
+  useDismiss(rowRef, isRecording, () => props.setRecordingTarget(null));
 
   return (
-    <div className="binding-card">
-      <div className="binding-card__head">
-        <div>
-          <div className="binding-card__title">{bindingDisplayLabel(props.row)}</div>
-        </div>
-      </div>
-      <button
-        type="button"
-        className={isRecording ? 'record-button record-button--active' : 'record-button'}
-        disabled={!canOpenEditor || props.busyKey === editingBusyKey}
-        onClick={() => {
-          if (!canOpenEditor || props.busyKey === editingBusyKey) return;
-          props.setRecordingTarget(isRecording ? null : { kind: 'binding', bindingId: props.row.id, busyKey: editingBusyKey, mode: 'multi' });
-        }}
-      >
-        <span className="key-row">
-          {isRecording ? (
-            <>
-              <KeyToken>等待按键…</KeyToken>
-              <KeyToken soft>再次点击取消</KeyToken>
-            </>
-          ) : displayTokens.length > 0 ? (
-            displayTokens.map((token, index) => (
-              <KeyToken key={`${props.row.id}:${index}:${token.label}`} soft={token.soft}>{token.label}</KeyToken>
-            ))
-          ) : (
-            <KeyToken soft>{canEditKeys ? '点击录入' : actionTitle(props.row.currentAction)}</KeyToken>
-          )}
-        </span>
-      </button>
-      {isRecording ? (
-        <div className="special-action-popover" role="dialog" aria-label={`${bindingDisplayLabel(props.row)} 特殊动作`}>
-          {props.row.specialActions.length > 0 ? (
-            <>
-              <div className="special-action-popover__title">特殊动作</div>
-              <div className="special-action-popover__options">
+    <div className="binding-cell popover-anchor" ref={rowRef}>
+        <button
+          type="button"
+          className={cn('recorder', isRecording && 'recorder--active')}
+          disabled={!canOpenEditor || props.busyKey === busyKey}
+          aria-label={`${props.group} ${label}：${isRecording ? '正在录入，按下组合键' : current}`}
+          onClick={() => props.setRecordingTarget(isRecording ? null : { kind: 'binding', bindingId: props.row.id, busyKey, mode: 'multi' })}
+        >
+          <span className="recorder__label">{label}</span>
+          <span className="key-row">
+            {isRecording || keys.length > 0 || special ? (
+              <>
+                <KeyTokens recording={isRecording} keys={keys} placeholder="" />
+                {!isRecording && special ? <span className="recorder__special">{special.label}</span> : null}
+              </>
+            ) : (
+              <span className="recorder__placeholder">{canEditKeys ? '点击录入' : actionTitle(props.row.currentAction)}</span>
+            )}
+          </span>
+        </button>
+        {isRecording ? (
+          <div className="popover popover--end popover--menu" role="dialog" aria-label={`${props.group} ${label} 特殊动作`}>
+            {props.row.specialActions.length > 0 ? (
+              <>
+                <div className="popover__label">特殊动作</div>
                 {props.row.specialActions.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                className={option.id === props.row.activeSpecialAction ? 'special-action-option special-action-option--active' : 'special-action-option'}
-                onClick={() => {
-                  props.setRecordingTarget(null);
-                  void props.runAction(`binding:special:${props.row.id}`, () => setBindingSpecialAction(props.row.id, option.id));
-                }}
-              >
-                {option.label}
-              </button>
+                  <button
+                    key={option.id}
+                    type="button"
+                    className={cn('menu__item', option.id === props.row.activeSpecialAction && 'menu__item--selected')}
+                    onClick={() => {
+                      props.setRecordingTarget(null);
+                      void props.runAction(`binding:special:${props.row.id}`, () => setBindingSpecialAction(props.row.id, option.id));
+                    }}
+                  >
+                    <span className="menu__label">{option.label}</span>
+                  </button>
                 ))}
-              </div>
-            </>
-          ) : null}
-          <button
-            type="button"
-            className="special-action-clear"
-            onClick={() => {
-              props.setRecordingTarget(null);
-              void props.runAction(`binding:keys:${props.row.id}`, () => setBindingKeys(props.row.id, []));
-            }}
-          >
-            清空键盘按键
-          </button>
-        </div>
-      ) : null}
+                <div className="menu__separator" role="separator" />
+              </>
+            ) : null}
+            <button
+              type="button"
+              className="menu__item menu__item--danger"
+              onClick={() => {
+                props.setRecordingTarget(null);
+                void props.runAction(busyKey, () => setBindingKeys(props.row.id, []));
+              }}
+            >
+              <span className="menu__label">清空键盘按键</span>
+            </button>
+          </div>
+        ) : null}
     </div>
   );
+}
+
+function KeyTokens(props: { recording: boolean; keys: string[]; placeholder: string }) {
+  if (props.recording) return <span className="recorder__listening">按下组合键…</span>;
+  if (props.keys.length === 0) return props.placeholder ? <span className="recorder__placeholder">{props.placeholder}</span> : null;
+  return <>{props.keys.map((key, index) => <KeyToken key={`${index}:${key}`}>{key}</KeyToken>)}</>;
 }
 
 function useBindingSections(rows: BindingDto[]) {
   return useMemo(() => {
     const findBinding = (id: string) => rows.find((row) => row.id === id);
     const filterBindings = (ids: string[]) => ids.map(findBinding).filter((row): row is BindingDto => Boolean(row));
-    const sections = [
+    const sections: Array<{ key: string; title: string; badge?: ReactNode; rows: BindingDto[] }> = [
       { key: 'pen', title: '笔', rows: filterBindings(['stylus:squeeze', 'stylus:double_tap']) },
       { key: 'tap', title: '点击', rows: filterBindings(['stylus:two_tap', 'stylus:three_tap', 'stylus:four_tap']) },
       { key: 'pan', title: '平移', rows: filterBindings(['gesture:two_pan', 'gesture:three_pan']) },
       { key: 'pinch', title: '捏合', rows: filterBindings(['gesture:two_pinch']) },
       { key: 'rotate', title: '旋转', rows: filterBindings(['gesture:two_rotate']) },
-      { key: 'swipe', title: <>速划 <Badge tone="accent">单指</Badge></>, rows: rows.filter((row) => row.id.startsWith('gesture:swipe:')) },
+      { key: 'swipe', title: '速划', badge: '单指', rows: rows.filter((row) => row.id.startsWith('gesture:swipe:')) },
       { key: 'long-press', title: '长按', rows: rows.filter((row) => row.id.startsWith('gesture:long_press:')) },
     ];
     return sections.filter((section) => section.rows.length > 0);
   }, [rows]);
-}
-
-function radialSlotGridClass(index: number) {
-  return `radial-editor-row--slot-${index}`;
 }
 
 function swapRadialInnerSlots(
@@ -378,15 +360,6 @@ function actionKeys(action: ActionDto) {
     case 'advanced':
       return [];
   }
-}
-
-type DisplayToken = { label: string; soft?: boolean };
-
-function gestureDisplayTokens(row: BindingDto, tokens: string[]): DisplayToken[] {
-  const result: DisplayToken[] = tokens.map((label) => ({ label }));
-  const special = row.specialActions.find((option) => option.id === row.activeSpecialAction);
-  if (special && special.id !== 'none') result.push({ label: special.label, soft: true });
-  return result;
 }
 
 function actionTitle(action: ActionDto) {

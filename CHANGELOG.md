@@ -18,6 +18,17 @@
 - serve both update channels from a dedicated `updater` release holding `stable.json` and
   `prerelease.json`, kept current by the release workflow, instead of the GitHub API, so mirrors
   can proxy them; each stable release still carries `latest.json` for already-installed versions
+- redesign the console around a sidebar that groups the Connection, Pen, and Shortcuts pages
+  under the tablet mode, with Settings and About below; Windows and Linux draw their own title
+  bar and window controls, macOS keeps its traffic lights over a seamless title bar, and the
+  interface follows the system light or dark theme
+- show the sidebar as an icon rail that expands while hovered; pin it open with the button at its
+  top or with Ctrl+B (⌘B on macOS), and turn hover expansion off in Settings
+- list the upcoming touchpad and keyboard modes in the sidebar, each with a page saying it is on the way
+- move the pressure curve, pen input, and latency options onto the Pen page, the shortcut preset
+  switcher into the toolbar, and the connection status with its disconnect button into the sidebar
+- pick the target display from a list, copy the LAN address with one click, and jump from the
+  wired-connection help straight to the USB interface setting
 
 ## 1.8.1 - 2026-11-13
 

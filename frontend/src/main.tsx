@@ -1,5 +1,7 @@
 import { Component, StrictMode, type ErrorInfo, type ReactNode } from 'react';
 import ReactDOM from 'react-dom/client';
+import { WindowControls } from './components/window-controls';
+import { IS_MACOS } from './lib/platform';
 import './styles.css';
 
 function formatError(error: unknown) {
@@ -11,13 +13,16 @@ function formatError(error: unknown) {
 
 function BootErrorView(props: { title: string; error: string }) {
   return (
-    <div className="min-h-screen bg-[linear-gradient(180deg,#f8fafc_0%,#f4f7fb_100%)] px-6 py-8 text-slate-900">
-      <div className="mx-auto max-w-5xl rounded-[28px] border border-rose-200 bg-white p-6 shadow-[0_20px_60px_rgba(244,63,94,0.08)]">
-        <div className="text-sm font-semibold uppercase tracking-[0.24em] text-rose-500">AirSlate Desktop Fatal Error</div>
-        <h1 className="mt-3 text-2xl font-semibold tracking-[-0.04em] text-slate-950">{props.title}</h1>
-        <pre className="mt-5 overflow-x-auto whitespace-pre-wrap break-words rounded-[20px] border border-rose-100 bg-rose-50 p-4 text-sm leading-7 text-rose-900">
-          {props.error}
-        </pre>
+    <div className="fatal">
+      <div className="fatal__titlebar" data-tauri-drag-region>
+        {IS_MACOS ? null : <WindowControls onError={(error) => console.error(error)} />}
+      </div>
+      <div className="fatal__body">
+        <div className="fatal__card">
+          <div className="fatal__eyebrow">AirSlate Desktop Fatal Error</div>
+          <h1 className="fatal__title">{props.title}</h1>
+          <pre className="fatal__trace">{props.error}</pre>
+        </div>
       </div>
     </div>
   );
