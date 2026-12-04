@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { PressureControlPointDto, PressureCurveDto } from '../lib/tauri';
 import { setPressureCurve } from '../lib/tauri';
-import { Button, Panel, PanelHeader, Badge } from './ui';
+import { Card, Segmented } from './ui';
 
 type PressurePresetKey = 'linear' | 'soft' | 'hard' | 's';
 
@@ -11,14 +11,14 @@ type PressurePreset = {
   curve: PressureCurveDto;
 };
 
-export const PRESSURE_CURVE_PRESETS: PressurePreset[] = [
+const PRESSURE_CURVE_PRESETS: PressurePreset[] = [
   { key: 'linear', label: '线性', curve: { controlPoint1: { x: 0.33, y: 0.33 }, controlPoint2: { x: 0.66, y: 0.66 } } },
   { key: 'soft', label: '轻柔', curve: { controlPoint1: { x: 0.1, y: 0.5 }, controlPoint2: { x: 0.5, y: 0.9 } } },
   { key: 'hard', label: '扎实', curve: { controlPoint1: { x: 0.5, y: 0.1 }, controlPoint2: { x: 0.9, y: 0.5 } } },
   { key: 's', label: 'S 型', curve: { controlPoint1: { x: 0.6, y: 0.1 }, controlPoint2: { x: 0.4, y: 0.9 } } },
 ];
 
-export function PressureCurveCard(props: {
+export function PressureCurveEditor(props: {
   curve: PressureCurveDto;
   busy: boolean;
   runAction: (key: string, action: () => Promise<unknown>) => Promise<void>;
@@ -91,108 +91,87 @@ export function PressureCurveCard(props: {
     const cy = 100 - point.y * 100;
     return (
       <g key={pointKey} className={draggingPoint === pointKey ? 'pressure-anchor pressure-anchor--active' : 'pressure-anchor'}>
-        <circle cx={cx} cy={cy} r="11" className="pressure-handle-hitbox" onPointerDown={handlePointerDown(pointKey)} />
-        <circle cx={cx} cy={cy} r="5.2" className="pressure-handle-ring" />
-        <circle cx={cx} cy={cy} r="2.6" className="pressure-handle" />
+        <circle cx={cx} cy={cy} r="9" className="pressure-handle-hitbox" onPointerDown={handlePointerDown(pointKey)} />
+        <circle cx={cx} cy={cy} r="5" className="pressure-handle-ring" />
+        <circle cx={cx} cy={cy} r="2.4" className="pressure-handle" />
       </g>
     );
   };
 
   return (
-    <Panel className="pressure-card">
-      <PanelHeader
-        title={(
-          <span className="pressure-title">
-            压感曲线
-            <Badge tone="accent">{pressureCurveSummary(draft)}</Badge>
-          </span>
-        )}
-      />
-
-      <div className="pressure-editor">
-        <div className="pressure-control-panel">
-          <div className="pressure-readout" aria-label="当前压感参数">
-            <span>入笔</span>
-            <strong>{entry}%</strong>
-          </div>
-          <div className="pressure-readout" aria-label="释放压感参数">
-            <span>收笔</span>
-            <strong>{release}%</strong>
-          </div>
-          <div className="pressure-guide">
-            <strong>调节说明</strong>
-            <span>曲线上移：低压力输入对应更高输出。</span>
-            <span>曲线下移：高压力输入对应更低输出。</span>
-          </div>
-
-          <div className="pressure-preset-grid" role="tablist" aria-label="压感曲线预设">
-            {PRESSURE_CURVE_PRESETS.map((preset) => {
-              const active = activePreset === preset.key;
-              return (
-                <Button
-                  key={preset.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  className={active ? 'pressure-preset pressure-preset--active' : 'pressure-preset'}
-                  disabled={props.busy}
-                  onClick={() => {
-                    const curve = normalizePressureCurve(preset.curve);
-                    draftRef.current = curve;
-                    setDraft(curve);
-                    void commitCurve(curve);
-                  }}
-                >
-                  {preset.label}
-                </Button>
-              );
-            })}
-          </div>
+    <Card className="pressure">
+      <div className="pressure__stage">
+        <span className="pressure__axis pressure__axis--y">映射输出</span>
+        <div className="pressure__board-frame">
+          <svg
+            ref={boardRef}
+            viewBox="0 0 100 100"
+            className={props.busy ? 'pressure-board pressure-board--busy' : 'pressure-board'}
+            onPointerMove={(event) => {
+              if (!draggingPoint) return;
+              event.preventDefault();
+              updateFromClientPoint(event.clientX, event.clientY, draggingPoint);
+            }}
+            onPointerUp={(event) => {
+              if (!draggingPoint) return;
+              event.preventDefault();
+              void finishDrag();
+            }}
+            onPointerCancel={(event) => {
+              if (!draggingPoint) return;
+              event.preventDefault();
+              void finishDrag();
+            }}
+          >
+            <path d="M0 75 H100 M0 50 H100 M0 25 H100 M25 0 V100 M50 0 V100 M75 0 V100" className="pressure-grid" />
+            <path d="M0 100 L100 0" className="pressure-reference" />
+            <path d={`${pressureCurvePath(draft)} L 100 100 L 0 100 Z`} className="pressure-fill" />
+            <path d={pressureCurvePath(draft)} className="pressure-line" />
+            <line x1="0" y1="100" x2={draft.controlPoint1.x * 100} y2={100 - draft.controlPoint1.y * 100} className="pressure-handle-line" />
+            <line x1="100" y1="0" x2={draft.controlPoint2.x * 100} y2={100 - draft.controlPoint2.y * 100} className="pressure-handle-line" />
+            {renderHandle('controlPoint1')}
+            {renderHandle('controlPoint2')}
+          </svg>
         </div>
-
-        <div className="pressure-stage-shell">
-          <div className="pressure-axis pressure-axis--y">映射输出</div>
-          <div className="pressure-stage">
-            <svg
-              ref={boardRef}
-              viewBox="0 0 100 100"
-              className={props.busy ? 'pressure-board pressure-board--busy' : 'pressure-board'}
-              onPointerMove={(event) => {
-                if (!draggingPoint) return;
-                event.preventDefault();
-                updateFromClientPoint(event.clientX, event.clientY, draggingPoint);
-              }}
-              onPointerUp={(event) => {
-                if (!draggingPoint) return;
-                event.preventDefault();
-                void finishDrag();
-              }}
-              onPointerCancel={(event) => {
-                if (!draggingPoint) return;
-                event.preventDefault();
-                void finishDrag();
-              }}
-            >
-              <path d="M0 100 L100 0" className="pressure-reference" />
-              <path d="M0 75 H100 M0 50 H100 M0 25 H100 M25 0 V100 M50 0 V100 M75 0 V100" className="pressure-grid" />
-              <path d={`M 0 100 C ${draft.controlPoint1.x * 100} ${100 - draft.controlPoint1.y * 100}, ${draft.controlPoint2.x * 100} ${100 - draft.controlPoint2.y * 100}, 100 0`} className="pressure-ghost" />
-              <path d={pressureCurvePath(draft)} className="pressure-line" />
-              <line x1="0" y1="100" x2={draft.controlPoint1.x * 100} y2={100 - draft.controlPoint1.y * 100} className="pressure-handle-line" />
-              <line x1="100" y1="0" x2={draft.controlPoint2.x * 100} y2={100 - draft.controlPoint2.y * 100} className="pressure-handle-line" />
-              {renderHandle('controlPoint1')}
-              {renderHandle('controlPoint2')}
-            </svg>
-          </div>
-          <div className="pressure-axis pressure-axis--x">笔尖压力</div>
-        </div>
+        <span className="pressure__axis pressure__axis--x">笔尖压力</span>
       </div>
-    </Panel>
-  );
-}
 
-export function pressureCurveSummary(curve: PressureCurveDto) {
-  const preset = PRESSURE_CURVE_PRESETS.find((item) => pressureCurvesEqual(item.curve, curve));
-  return preset ? preset.label : '自定义';
+      <div className="pressure__controls">
+        <div className="pressure__field">
+          <span className="field-label">预设</span>
+          <Segmented
+            ariaLabel="压感曲线预设"
+            value={activePreset}
+            disabled={props.busy}
+            options={PRESSURE_CURVE_PRESETS.map((preset) => ({ value: preset.key, label: preset.label }))}
+            onChange={(key) => {
+              const preset = PRESSURE_CURVE_PRESETS.find((item) => item.key === key);
+              if (!preset) return;
+              const curve = normalizePressureCurve(preset.curve);
+              draftRef.current = curve;
+              setDraft(curve);
+              void commitCurve(curve);
+            }}
+          />
+          {activePreset ? null : <span className="pressure__custom">当前为自定义曲线，拖动控制点即可微调。</span>}
+        </div>
+        <dl className="stats">
+          <div className="stat">
+            <dt>入笔</dt>
+            <dd>{entry}<span>%</span></dd>
+          </div>
+          <div className="stat">
+            <dt>收笔</dt>
+            <dd>{release}<span>%</span></dd>
+          </div>
+        </dl>
+        <ul className="pressure__guide">
+          <li>曲线上移：低压力输入对应更高输出。</li>
+          <li>曲线下移：高压力输入对应更低输出。</li>
+        </ul>
+      </div>
+    </Card>
+  );
 }
 
 function pressurePresetKeyForCurve(curve: PressureCurveDto): PressurePresetKey | null {

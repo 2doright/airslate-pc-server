@@ -1,72 +1,194 @@
-import type { ReactNode } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { cn } from '../lib/cn';
+import { IS_MACOS } from '../lib/platform';
+import type { SidebarPreferences } from '../lib/sidebar';
+import { WindowControls } from './window-controls';
+
+export type NavItem = { key: string; label: string; icon: ReactNode; active: boolean; tag?: string; onClick: () => void };
+/** A non-navigable heading for a mode whose pages are listed beneath it. */
+export type NavParent = { key: string; label: string; icon: ReactNode; children: NavItem[] };
+export type NavGroup = { key: string; label?: string; items: Array<NavItem | NavParent> };
+
+const TOGGLE_SHORTCUT = IS_MACOS ? '⌘B' : 'Ctrl+B';
+const PEEK_OPEN_DELAY_MS = 120;
+const PEEK_CLOSE_DELAY_MS = 220;
 
 export function Shell(props: {
-  appName: string;
-  appUrl?: string;
-  onAppUrlClick?: () => void;
-  appNameAccessory?: ReactNode;
-  nav: Array<{ key: string; label: string; icon: ReactNode; active: boolean; onClick: () => void }>;
-  subpage?: { title: string; onBack: () => void };
-  children: ReactNode;
-  meta: ReactNode;
-  navAccessory?: ReactNode;
-  headerAccessory?: ReactNode;
+  brandName: string;
+  navGroups: NavGroup[];
+  sidebarFooter: (rail: boolean) => ReactNode;
+  sidebar: SidebarPreferences;
+  title: string;
+  titleParent?: string;
   actions?: ReactNode;
+  onWindowError: (error: unknown) => void;
+  children: ReactNode;
 }) {
+  const { pinned, setPinned, autoExpand } = props.sidebar;
+  const canPeek = !pinned && autoExpand;
+  const [peeking, setPeeking] = useState(false);
+  const peekTimer = useRef<number | undefined>(undefined);
+  const asideRef = useRef<HTMLElement>(null);
+  const hovered = useRef(false);
+  const rail = !pinned && !peeking;
+
+  // Keyboard focus is read from the live DOM, so a focused control that unmounts cannot leave it
+  // stale, and a mouse click (which focuses without :focus-visible) does not hold the overlay open.
+  const keyboardFocusInside = () => {
+    const active = document.activeElement;
+    return active instanceof HTMLElement && Boolean(asideRef.current?.contains(active)) && active.matches(':focus-visible');
+  };
+
+  const syncPeek = () => {
+    window.clearTimeout(peekTimer.current);
+    const opening = hovered.current || keyboardFocusInside();
+    peekTimer.current = window.setTimeout(
+      () => setPeeking(hovered.current || keyboardFocusInside()),
+      opening ? PEEK_OPEN_DELAY_MS : PEEK_CLOSE_DELAY_MS,
+    );
+  };
+
+  useEffect(() => {
+    if (canPeek) {
+      syncPeek();
+      return;
+    }
+    window.clearTimeout(peekTimer.current);
+    setPeeking(false);
+  }, [canPeek]);
+
+  // Any re-render (for example a focused control disappearing) re-checks whether the overlay is still wanted.
+  useEffect(() => {
+    if (canPeek && peeking && !hovered.current && !keyboardFocusInside()) syncPeek();
+  });
+
+  useEffect(() => () => window.clearTimeout(peekTimer.current), []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const modifier = IS_MACOS ? event.metaKey : event.ctrlKey;
+      if (modifier && !event.shiftKey && !event.altKey && !event.repeat && event.key.toLowerCase() === 'b') {
+        event.preventDefault();
+        setPinned((value) => !value);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [setPinned]);
+
+  useEffect(() => {
+    if (!canPeek) return;
+    // Escape dismisses the overlay in place; it opens again on the next pointer entry or focus move.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      hovered.current = false;
+      window.clearTimeout(peekTimer.current);
+      setPeeking(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canPeek]);
+
+  const onPointerPresence = (inside: boolean) => {
+    hovered.current = inside;
+    if (canPeek) syncPeek();
+  };
+
+  const onFocusChange = () => {
+    if (canPeek) syncPeek();
+  };
+
+  const pinLabel = `${pinned ? '收起侧边栏' : '固定侧边栏'}（${TOGGLE_SHORTCUT}）`;
+  const togglePinned = () => setPinned((value) => !value);
+
   return (
-    <div className="app-shell">
-      <div className="shell-frame">
-        <header className="shell-header">
-          <div className="shell-header__start">
-            {props.subpage ? (
-              <div className="shell-subpage-heading">
-                <button type="button" className="shell-back-button" onClick={props.subpage.onBack} aria-label="返回" title="返回">
-                  <ArrowLeft className="shell-lucide-icon shell-lucide-icon--small" />
-                </button>
-                <h1 className="shell-subpage-title">{props.subpage.title}</h1>
-              </div>
-            ) : (
+    <div className={cn('app', IS_MACOS && 'app--macos', !pinned && 'app--sidebar-collapsed')}>
+      <div className="sidebar-slot">
+        <aside
+          ref={asideRef}
+          className={cn('sidebar', rail && 'sidebar--rail', !pinned && !rail && 'sidebar--peek')}
+          onMouseEnter={() => onPointerPresence(true)}
+          onMouseLeave={() => onPointerPresence(false)}
+          onFocusCapture={onFocusChange}
+          onBlurCapture={onFocusChange}
+        >
+          <div className="sidebar__header" data-tauri-drag-region>
+            <button
+              type="button"
+              className="sidebar-toggle-button"
+              aria-label={pinLabel}
+              aria-pressed={pinned}
+              title={pinLabel}
+              onClick={togglePinned}
+            >
+              {pinned ? <PanelLeftClose aria-hidden="true" /> : <PanelLeftOpen aria-hidden="true" />}
+            </button>
+            <span className="brand__name" data-tauri-drag-region>{props.brandName}</span>
+          </div>
+          <nav className="sidebar__nav" aria-label="主导航">
+            {props.navGroups.map((group, index) => (
+              <section key={group.key} className="nav-group" aria-label={group.label}>
+                {index > 0 ? <div className="sidebar__divider" role="separator" /> : null}
+                {group.label ? <h2 className="nav-group__label">{group.label}</h2> : null}
+                <NavList items={group.items} rail={rail} />
+              </section>
+            ))}
+          </nav>
+          <div className="sidebar__footer">{props.sidebarFooter(rail)}</div>
+        </aside>
+      </div>
+
+      <div className="main">
+        <header className="toolbar" data-tauri-drag-region>
+          <h1 className="toolbar__title" data-tauri-drag-region>
+            {props.titleParent ? (
               <>
-                <div className="shell-brand-group">
-                  {props.onAppUrlClick ? (
-                    <button type="button" className="brand-card" onClick={props.onAppUrlClick} aria-label={`${props.appName} GitHub 页面`}>
-                      <h1>{props.appName}</h1>
-                    </button>
-                  ) : (
-                    <a className="brand-card" href={props.appUrl} target="_blank" rel="noreferrer" aria-label={`${props.appName} GitHub 页面`}>
-                      <h1>{props.appName}</h1>
-                    </a>
-                  )}
-                  {props.appNameAccessory ? <div className="shell-app-name-accessory">{props.appNameAccessory}</div> : null}
-                </div>
-                {props.navAccessory ? <div className="shell-nav-accessory">{props.navAccessory}</div> : null}
+                <span className="toolbar__crumb" data-tauri-drag-region>{props.titleParent}</span>
+                <ChevronRight className="toolbar__crumb-separator" aria-hidden="true" data-tauri-drag-region />
               </>
-            )}
-          </div>
-
-          <div className="shell-header__end">
-            {!props.subpage && props.headerAccessory ? <div className="shell-header-accessory">{props.headerAccessory}</div> : null}
-            {!props.subpage ? (
-              <nav className="shell-nav" aria-label="主导航">
-                {props.nav.map((item) => (
-                  <button key={item.key} type="button" onClick={item.onClick} className={cn('shell-nav__item', item.active && 'shell-nav__item--active')} aria-label={item.label} title={item.label}>
-                    <span className="shell-nav__icon">{item.icon}</span>
-                    <span className="shell-nav__label">{item.label}</span>
-                  </button>
-                ))}
-              </nav>
             ) : null}
-            <div className="shell-tool-group">
-              <div className="shell-status">{props.meta}</div>
-              <div className="shell-actions">{props.actions}</div>
-            </div>
-          </div>
+            {props.title}
+          </h1>
+          <div className="toolbar__spacer" data-tauri-drag-region />
+          {props.actions ? <div className="toolbar__actions">{props.actions}</div> : null}
+          {IS_MACOS ? null : <WindowControls onError={props.onWindowError} />}
         </header>
-
-        <main className="shell-content">{props.children}</main>
+        <main className="content">
+          <div className="content__inner">{props.children}</div>
+        </main>
       </div>
     </div>
+  );
+}
+
+function NavList(props: { items: Array<NavItem | NavParent>; rail: boolean; nested?: boolean; labelledBy?: string }) {
+  return (
+    <ul className={cn('nav-list', props.nested && 'nav-list--nested')} aria-labelledby={props.labelledBy}>
+      {props.items.map((item) => ('children' in item ? (
+        <li key={item.key}>
+          <h3 className="nav-parent__row" id={`nav-parent-${item.key}`} title={props.rail ? item.label : undefined}>
+            <span className="nav-item__icon" aria-hidden="true">{item.icon}</span>
+            <span className="nav-parent__label">{item.label}</span>
+          </h3>
+          <NavList items={item.children} rail={props.rail} nested labelledBy={`nav-parent-${item.key}`} />
+        </li>
+      ) : (
+        <li key={item.key}>
+          <button
+            type="button"
+            className={cn('nav-item', item.active && 'nav-item--active')}
+            aria-current={item.active ? 'page' : undefined}
+            aria-label={props.rail || item.tag ? [item.label, item.tag].filter(Boolean).join('，') : undefined}
+            title={props.rail ? [item.label, item.tag].filter(Boolean).join(' · ') : undefined}
+            onClick={item.onClick}
+          >
+            <span className="nav-item__icon" aria-hidden="true">{item.icon}</span>
+            <span className="nav-item__label">{item.label}</span>
+            {item.tag ? <span className="nav-item__tag" aria-hidden="true">{item.tag}</span> : null}
+          </button>
+        </li>
+      )))}
+    </ul>
   );
 }

@@ -104,7 +104,7 @@ export function radialDirectionLabel(index: number) {
   return DIRECTION_LABELS[index] ?? `方向 ${index + 1}`;
 }
 
-function radialDirectionAngle(index: number) {
+export function radialDirectionAngle(index: number) {
   return DIRECTION_ANGLES[index] ?? 0;
 }
 

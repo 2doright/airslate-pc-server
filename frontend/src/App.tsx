@@ -1,12 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { ArrowUpCircle, Clock3, Keyboard, Monitor, Power, Settings, Unplug } from 'lucide-react';
+import { Command, Info, Keyboard, Link2, PenTool, Power, Settings, Sparkles, Spline, Touchpad } from 'lucide-react';
+import { AboutPage, ROADMAP_URL, hasAvailableUpdate } from './components/about-page';
+import { ComingSoonPage } from './components/coming-soon-page';
 import { ConnectionPage } from './components/connection-page';
+import { PenPage } from './components/pen-page';
 import { SettingsPage } from './components/settings-page';
-import { Shell } from './components/shell';
-import { ShortcutsPage, type RecordingTarget } from './components/shortcuts-page';
-import { Button, EmptyState, Panel, Switch } from './components/ui';
-import { useAppUpdater } from './hooks/use-app-updater';
+import { Shell, type NavItem } from './components/shell';
+import { PresetControls, ShortcutsPage, type RecordingTarget } from './components/shortcuts-page';
+import { Button, Card, Spinner } from './components/ui';
+import { useAppUpdater, type AppUpdaterState } from './hooks/use-app-updater';
+import { useSidebarPreferences } from './lib/sidebar';
 import {
   type AppBootstrapDto,
   type SessionStatusEvent,
@@ -23,18 +27,24 @@ import {
   setWiredConnectionEnabled,
 } from './lib/tauri';
 
-type PageKey = 'connection' | 'shortcuts' | 'settings';
-type SettingsTab = 'general' | 'advanced' | 'about';
-const GITHUB_URL = 'https://github.com/2doright/airslate-pc-server';
-const RELEASES_URL = `${GITHUB_URL}/releases`;
-const ISSUES_URL = `${GITHUB_URL}/issues`;
-const DISCUSSIONS_URL = `${GITHUB_URL}/discussions`;
-const ROADMAP_URL = `${GITHUB_URL}/discussions/23`;
+type PageKey = 'connection' | 'pen' | 'shortcuts' | 'touchpad' | 'keyboard' | 'settings' | 'about';
+
+const TABLET_MODE = '数位板';
+const TABLET_PAGES: ReadonlySet<PageKey> = new Set(['connection', 'pen', 'shortcuts']);
+
+const PAGE_TITLES: Record<PageKey, string> = {
+  connection: '连接',
+  pen: '笔与压感',
+  touchpad: '触控板',
+  keyboard: '键盘',
+  shortcuts: '快捷键',
+  settings: '设置',
+  about: '关于',
+};
 
 export function App() {
   const [page, setPage] = useState<PageKey>('connection');
-  const [settingsReturnPage, setSettingsReturnPage] = useState<'connection' | 'shortcuts'>('connection');
-  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('general');
+  const [focusUsbInterface, setFocusUsbInterface] = useState(false);
   const [data, setData] = useState<AppBootstrapDto | null>(null);
   const [hasActiveSession, setHasActiveSession] = useState(false);
   const [usbStatus, setUsbStatus] = useState<UsbStatusEvent>({
@@ -53,6 +63,11 @@ export function App() {
   const [recordingTarget, setRecordingTarget] = useState<RecordingTarget | null>(null);
   const usbStatusRevision = useRef(0);
   const updater = useAppUpdater(data?.distribution, data?.updaterSupported ?? false);
+  const sidebar = useSidebarPreferences();
+
+  const reportError = useCallback((err: unknown) => {
+    setError(err instanceof Error ? err.message : String(err));
+  }, []);
 
   const applySessionStatus = (nextStatus: boolean) => {
     setHasActiveSession(nextStatus);
@@ -80,7 +95,7 @@ export function App() {
       }
       if (preserveView) setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      reportError(err);
     } finally {
       if (preserveView) {
         setRefreshing(false);
@@ -97,28 +112,28 @@ export function App() {
       await action();
       await load({ preserveView: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      reportError(err);
       setBusyKey(null);
     }
   };
 
-  const openSettings = () => {
-    setSettingsInitialTab('general');
-    if (page !== 'settings') setSettingsReturnPage(page);
-    setPage('settings');
-  };
-
-  const openAbout = () => {
-    setSettingsInitialTab('about');
-    if (page !== 'settings') setSettingsReturnPage(page);
-    setPage('settings');
+  const navigate = (next: PageKey) => {
+    setRecordingTarget(null);
+    setFocusUsbInterface(false);
+    setPage(next);
   };
 
   const handleOpenExternal = (url: string) => {
-    void openExternal(url).catch((err) => {
-      setError(err instanceof Error ? err.message : String(err));
-    });
+    void openExternal(url).catch(reportError);
   };
+
+  const handleCopy = (text: string) => navigator.clipboard.writeText(text).then(
+    () => true,
+    (err: unknown) => {
+      reportError(err);
+      return false;
+    },
+  );
 
   const handleDisconnect = async () => {
     setDisconnecting(true);
@@ -126,7 +141,7 @@ export function App() {
       const status = await disconnectActiveSession();
       applySessionStatus(status.hasActiveSession);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      reportError(err);
     } finally {
       setDisconnecting(false);
     }
@@ -139,7 +154,7 @@ export function App() {
       const ipv4Values = await getLanIpv4Values();
       setData((current) => (current ? { ...current, ipv4Values } : current));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      reportError(err);
     } finally {
       setRefreshingIpv4(false);
     }
@@ -148,28 +163,13 @@ export function App() {
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
-
     void listen<SessionStatusEvent>('session-status-changed', (event) => {
       applySessionStatus(event.payload.hasActiveSession);
     })
-      .then((removeListener) => {
-        if (disposed) {
-          removeListener();
-        } else {
-          unlisten = removeListener;
-        }
-      })
-      .catch((err) => {
-        if (!disposed) {
-          setError(err instanceof Error ? err.message : String(err));
-        }
-      });
-
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
+      .then((removeListener) => (disposed ? removeListener() : (unlisten = removeListener)))
+      .catch((err) => { if (!disposed) reportError(err); });
+    return () => { disposed = true; unlisten?.(); };
+  }, [reportError]);
 
   useEffect(() => {
     let disposed = false;
@@ -178,10 +178,10 @@ export function App() {
       usbStatusRevision.current += 1;
       setUsbStatus(event.payload);
     })
-      .then((removeListener) => disposed ? removeListener() : (unlisten = removeListener))
-      .catch((err) => { if (!disposed) setError(err instanceof Error ? err.message : String(err)); });
+      .then((removeListener) => (disposed ? removeListener() : (unlisten = removeListener)))
+      .catch((err) => { if (!disposed) reportError(err); });
     return () => { disposed = true; unlisten?.(); };
-  }, []);
+  }, [reportError]);
 
   useEffect(() => {
     void load();
@@ -226,145 +226,228 @@ export function App() {
     };
   }, [recordingTarget]);
 
-  const nav = useMemo(
-    () => [
-      { key: 'connection', label: '连接', icon: <Monitor />, active: page === 'connection', onClick: () => setPage('connection') },
-      { key: 'shortcuts', label: '快捷键', icon: <Keyboard />, active: page === 'shortcuts', onClick: () => setPage('shortcuts') },
-    ],
-    [page],
-  );
-
-  const selectedMonitor = data?.monitors.find((monitor) => monitor.selected) ?? data?.monitors[0] ?? null;
-  const hasAvailableUpdate = Boolean(
-    updater.info &&
-    updater.info.availableVersion !== updater.info.currentVersion &&
-    updater.phase !== 'up-to-date' &&
-    updater.phase !== 'idle',
-  );
+  const navItem = (key: PageKey, icon: ReactNode, tag?: string): NavItem => ({
+    key,
+    label: PAGE_TITLES[key],
+    icon,
+    tag,
+    active: page === key,
+    onClick: () => navigate(key),
+  });
 
   return (
     <Shell
-      appName="AirSlate"
-      appUrl={GITHUB_URL}
-      onAppUrlClick={() => handleOpenExternal(GITHUB_URL)}
-      appNameAccessory={
-        hasAvailableUpdate ? (
-          <button type="button" className="shell-update-indicator" onClick={openAbout} aria-label="发现新版本，打开关于" title="发现新版本">
-            <ArrowUpCircle className="shell-update-indicator__icon" />
-            <span>有新版本</span>
-          </button>
-        ) : null
-      }
-      nav={nav}
-      subpage={page === 'settings' ? { title: '设置', onBack: () => setPage(settingsReturnPage) } : undefined}
-      navAccessory={
-        <button
-          type="button"
-          className={page === 'settings' ? 'shell-utility-button shell-utility-button--active' : 'shell-utility-button'}
-          onClick={openSettings}
-          aria-label="设置"
-          title="设置"
-        >
-          <Settings className="shell-lucide-icon shell-lucide-icon--small" />
-        </button>
-      }
-      headerAccessory={
-        data?.showLaunchAtStartupOnMainPage ? (
-          <div className="shell-startup-toggle" title="开机自启">
-            <Power className={data.launchAtStartup ? 'shell-startup-toggle__icon shell-startup-toggle__icon--enabled' : 'shell-startup-toggle__icon'} aria-hidden="true" />
-            <Switch
-              checked={data.launchAtStartup}
-              disabled={loading || refreshing || busyKey === 'launch-at-startup'}
-              ariaLabel="切换开机自启"
-              onChange={(enabled) => void runAction('launch-at-startup', () => setLaunchAtStartup(enabled))}
-            />
-          </div>
-        ) : null
-      }
-      meta={null}
-      actions={
-        page === 'settings' ? null : (
-          <Button
-            type="button"
-            tone={hasActiveSession ? 'danger' : 'ghost'}
-            className={hasActiveSession ? 'shell-session-button shell-session-button--connected' : 'shell-session-button shell-session-button--awaiting'}
-            onClick={() => void handleDisconnect()}
-            disabled={!data || !hasActiveSession || disconnecting}
-            aria-label={hasActiveSession ? '断开现有/残留连接' : '等待连接'}
-            title={hasActiveSession ? `断开现有/残留连接（${usbStatus.detail}）` : usbStatus.detail}
-          >
-            {hasActiveSession ? <Unplug className="shell-lucide-icon" /> : <Clock3 className="shell-lucide-icon" />}
-          </Button>
-        )
-      }
+      brandName="AirSlate"
+      navGroups={[
+        {
+          key: 'modes',
+          label: '模式',
+          items: [
+            {
+              key: 'tablet',
+              label: TABLET_MODE,
+              icon: <PenTool />,
+              children: [navItem('connection', <Link2 />), navItem('pen', <Spline />), navItem('shortcuts', <Command />)],
+            },
+            navItem('touchpad', <Touchpad />, '即将推出'),
+            navItem('keyboard', <Keyboard />, '即将推出'),
+          ],
+        },
+        { key: 'app', items: [navItem('settings', <Settings />), navItem('about', <Info />)] },
+      ]}
+      sidebar={sidebar}
+      sidebarFooter={(rail) => (
+        <SidebarFooter
+          collapsed={rail}
+          data={data}
+          updater={updater}
+          hasActiveSession={hasActiveSession}
+          disconnecting={disconnecting}
+          startupBusy={loading || refreshing || busyKey === 'launch-at-startup'}
+          onDisconnect={() => void handleDisconnect()}
+          onToggleStartup={(enabled) => void runAction('launch-at-startup', () => setLaunchAtStartup(enabled))}
+          onOpenAbout={() => navigate('about')}
+        />
+      )}
+      title={PAGE_TITLES[page]}
+      titleParent={TABLET_PAGES.has(page) ? TABLET_MODE : undefined}
+      actions={page === 'shortcuts' && data ? (
+        <PresetControls
+          data={data}
+          busyKey={busyKey}
+          newPresetName={newPresetName}
+          setNewPresetName={setNewPresetName}
+          runAction={runAction}
+        />
+      ) : null}
+      onWindowError={reportError}
     >
-      {loading && <LoadingState />}
-      {!loading && error && !data && <ErrorState error={error} onRetry={() => void load()} />}
-      {!loading && data && (
-        <div className="page-stack">
+      {loading ? <LoadingState /> : null}
+      {!loading && error && !data ? <ErrorState error={error} onRetry={() => void load()} /> : null}
+      {!loading && data ? (
+        <>
           {error ? <ErrorState error={error} onRetry={() => void load({ preserveView: true })} /> : null}
           {page === 'connection' ? (
             <ConnectionPage
               data={data}
               usbStatus={usbStatus}
-              selectedMonitor={selectedMonitor}
               busyKey={busyKey}
               runAction={runAction}
               refreshingIpv4={refreshingIpv4}
               onRefreshIpv4={() => void handleRefreshIpv4()}
               onRetryUsb={() => void runAction('usb-retry', retryUsbConnection)}
-              onSetWiredConnectionEnabled={(enabled) => void runAction(
-                'wired-connection',
-                () => setWiredConnectionEnabled(enabled),
-              )}
+              onSetWiredConnectionEnabled={(enabled) => void runAction('wired-connection', () => setWiredConnectionEnabled(enabled))}
+              onOpenUsbSettings={() => {
+                navigate('settings');
+                setFocusUsbInterface(true);
+              }}
+              onCopy={handleCopy}
+            />
+          ) : page === 'pen' ? (
+            <PenPage data={data} busyKey={busyKey} runAction={runAction} />
+          ) : page === 'touchpad' ? (
+            <ComingSoonPage
+              icon={<Touchpad />}
+              title="触控板模式"
+              description="把平板当作电脑的触控板使用。这项功能正在开发中，完成后会在新版本中推出。"
+              onOpenRoadmap={() => handleOpenExternal(ROADMAP_URL)}
+            />
+          ) : page === 'keyboard' ? (
+            <ComingSoonPage
+              icon={<Keyboard />}
+              title="键盘模式"
+              description="把平板当作电脑的键盘使用。这项功能正在开发中，完成后会在新版本中推出。"
+              onOpenRoadmap={() => handleOpenExternal(ROADMAP_URL)}
             />
           ) : page === 'shortcuts' ? (
             <ShortcutsPage
               data={data}
               busyKey={busyKey}
-              newPresetName={newPresetName}
-              setNewPresetName={setNewPresetName}
               runAction={runAction}
               recordingTarget={recordingTarget}
               setRecordingTarget={setRecordingTarget}
             />
-          ) : (
+          ) : page === 'settings' ? (
             <SettingsPage
               data={data}
               busyKey={busyKey}
-              onOpenGithub={() => handleOpenExternal(GITHUB_URL)}
-              onOpenReleases={() => handleOpenExternal(RELEASES_URL)}
-              onOpenIssues={() => handleOpenExternal(ISSUES_URL)}
-              onOpenDiscussions={() => handleOpenExternal(DISCUSSIONS_URL)}
-              onOpenRoadmap={() => handleOpenExternal(ROADMAP_URL)}
-              onOpenExternal={handleOpenExternal}
-              initialTab={settingsInitialTab}
-              updater={updater}
+              focusUsbInterface={focusUsbInterface}
+              sidebarAutoExpand={sidebar.autoExpand}
+              onSidebarAutoExpandChange={sidebar.setAutoExpand}
               runAction={runAction}
               setShowLaunchAtStartupOnMainPage={setShowLaunchAtStartupOnMainPage}
             />
+          ) : (
+            <AboutPage
+              data={data}
+              busyKey={busyKey}
+              updater={updater}
+              runAction={runAction}
+              onOpenExternal={handleOpenExternal}
+            />
           )}
-        </div>
-      )}
+        </>
+      ) : null}
     </Shell>
+  );
+}
+
+function SidebarFooter(props: {
+  collapsed: boolean;
+  data: AppBootstrapDto | null;
+  updater: AppUpdaterState;
+  hasActiveSession: boolean;
+  disconnecting: boolean;
+  startupBusy: boolean;
+  onDisconnect: () => void;
+  onToggleStartup: (enabled: boolean) => void;
+  onOpenAbout: () => void;
+}) {
+  const { data, updater } = props;
+  const sessionTitle = props.hasActiveSession ? '平板已连接' : '等待平板连接';
+  const sessionDetail = props.hasActiveSession ? '会话进行中' : '在平板上发起连接';
+  const update = hasAvailableUpdate(updater) && updater.info ? updater.info.availableVersion : null;
+
+  return (
+    <>
+      {update ? (
+        <button
+          type="button"
+          className="sidebar-row sidebar-row--update"
+          aria-label={`发现新版本 v${update}，查看更新`}
+          title={props.collapsed ? `发现新版本 v${update}` : undefined}
+          onClick={props.onOpenAbout}
+        >
+          <span className="sidebar-row__icon" aria-hidden="true">
+            <Sparkles />
+            <span className="sidebar-row__badge" />
+          </span>
+          <span className="sidebar-row__label">新版本 v{update}</span>
+          <span className="sidebar-row__pill">更新</span>
+        </button>
+      ) : null}
+      {data?.showLaunchAtStartupOnMainPage ? (
+        <button
+          type="button"
+          role="switch"
+          aria-checked={data.launchAtStartup}
+          aria-label="开机自启"
+          title={props.collapsed ? `开机自启：${data.launchAtStartup ? '已开启' : '已关闭'}` : undefined}
+          className="sidebar-row sidebar-row--switch"
+          disabled={props.startupBusy}
+          onClick={() => props.onToggleStartup(!data.launchAtStartup)}
+        >
+          <span className="sidebar-row__icon" aria-hidden="true">
+            <Power />
+            <span className="sidebar-row__badge" />
+          </span>
+          <span className="sidebar-row__label">开机自启</span>
+          <span className="switch switch--sm sidebar-row__switch" aria-hidden="true"><span className="switch__thumb" /></span>
+        </button>
+      ) : null}
+      <div className="sidebar-status" title={props.collapsed ? sessionTitle : undefined}>
+        <span className="sidebar-row__icon" aria-hidden="true">
+          <span className={props.hasActiveSession ? 'session-dot session-dot--online' : 'session-dot'} />
+        </span>
+        <span className="sidebar-status__body" role="status" aria-live="polite">
+          <span className="sidebar-status__title">{sessionTitle}</span>
+          <span className="sidebar-status__detail">{sessionDetail}</span>
+        </span>
+        {props.hasActiveSession ? (
+          <button
+            type="button"
+            className="sidebar-status__action"
+            aria-label="断开现有/残留连接"
+            title={props.collapsed ? '平板已连接 · 点击断开连接' : '断开现有/残留连接'}
+            onClick={props.onDisconnect}
+            disabled={!data || props.disconnecting}
+          >
+            <span className="sidebar-status__action-label">断开</span>
+          </button>
+        ) : null}
+      </div>
+    </>
   );
 }
 
 function LoadingState() {
   return (
-    <Panel>
-      <EmptyState title="正在读取应用状态" />
-    </Panel>
+    <div className="state">
+      <Spinner />
+      <span>正在读取应用状态</span>
+    </div>
   );
 }
 
 function ErrorState(props: { error: string; onRetry: () => void }) {
   return (
-    <Panel className="error-panel">
-      <div className="error-panel__title">无法读取当前状态</div>
-      <div className="error-panel__message">{props.error}</div>
-      <Button type="button" tone="primary" onClick={props.onRetry}>重试</Button>
-    </Panel>
+    <Card className="error-card">
+      <div className="error-card__body">
+        <strong>无法读取当前状态</strong>
+        <p>{props.error}</p>
+      </div>
+      <Button tone="primary" onClick={props.onRetry}>重试</Button>
+    </Card>
   );
 }
 

@@ -182,7 +182,12 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
         .iter()
         .find(|config| config.label == MAIN_WINDOW_LABEL)
         .ok_or_else(|| tauri::Error::AssetNotFound(MAIN_WINDOW_LABEL.to_string()))?;
-    WebviewWindowBuilder::from_config(app, config)?.build()?;
+    let builder = WebviewWindowBuilder::from_config(app, config)?;
+    // Windows and Linux render the title bar and window controls inside the web UI;
+    // macOS keeps its native traffic lights over the overlay title bar from the config.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.decorations(false);
+    builder.build()?;
 
     Ok(())
 }
