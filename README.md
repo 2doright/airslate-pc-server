@@ -38,7 +38,7 @@ AirSlate 把鸿蒙设备变成电脑的数位板。鸿蒙端安装 **AirSlate**�
   <img src="assets/screenshots/overview-light.webp" alt="PC Server 主界面" width="100%">
 </picture>
 
-- **侧边栏**集中了所有入口, 可以收起、鼠标移入时自动展开。点击顶部按钮或按 `Ctrl+B`（macOS 为 `⌘B`）可固定展开。
+点击顶部按钮或按 `Ctrl+B`（macOS 为 `⌘B`）可展开/收起**侧边栏**。
 
 ## 功能
 
