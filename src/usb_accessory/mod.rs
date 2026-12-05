@@ -87,7 +87,7 @@ impl Default for UsbStatusEvent {
     fn default() -> Self {
         Self {
             state: "waiting",
-            detail: "等待 AirSlate 平板 USB 连接".to_owned(),
+            detail: "等待 USB 连接".to_owned(),
             retryable: true,
             device: None,
         }
@@ -478,7 +478,7 @@ impl UsbStatusBus {
     }
 
     pub fn publish_waiting(&self) {
-        self.publish("waiting", "等待 AirSlate 平板 USB 连接");
+        self.publish("waiting", "等待 USB 连接");
     }
 
     fn publish(&self, state: &'static str, detail: impl Into<String>) {
@@ -728,7 +728,7 @@ impl UsbAccessoryService {
                     }
                     self.status.publish_with_device(
                         "authorizing",
-                        "已发现唯一 USB 配件，正在等待平板授权",
+                        "已发现唯一 USB 配件，正在等待设备授权",
                         Some(usb_device_info(&info, None, ACCESSORY_INTERFACE)),
                     );
                     self.run_candidate(*info);
@@ -789,7 +789,7 @@ impl UsbAccessoryService {
         );
         self.status.publish_with_device(
             "authorizing",
-            "正在等待平板授权并打开 USB 会话",
+            "正在等待设备授权并打开 USB 会话",
             Some(usb_device_info(&info, None, ACCESSORY_INTERFACE)),
         );
         let session_failed = if let Err(error) = self.run_session(info, connection_id) {
@@ -822,7 +822,7 @@ impl UsbAccessoryService {
             self.status.publish_disabled();
         } else if !session_failed {
             self.status
-                .publish("waiting", "USB 会话已清理，等待 AirSlate 平板");
+                .publish("waiting", "USB 会话已清理，等待重新连接");
         }
         info!(
             connection_id,
@@ -843,7 +843,7 @@ impl UsbAccessoryService {
             let descriptor = usb_device_info(&info, Some(&opened.endpoints), ACCESSORY_INTERFACE);
             self.status.publish_with_device(
                 "authorizing",
-                "正在等待平板授权并发送 USB_READY",
+                "正在等待设备授权并发送 USB_READY",
                 Some(descriptor),
             );
             match send_usb_ready(&mut opened.output, connection_id, &self.control) {
@@ -875,7 +875,7 @@ impl UsbAccessoryService {
         };
         self.status.publish_with_device(
             "authorizing",
-            "USB_READY 已送达，等待平板授权并发送正式握手",
+            "USB_READY 已送达，等待设备授权并发送正式握手",
             Some(usb_device_info(
                 &info,
                 Some(&endpoints),
@@ -895,7 +895,7 @@ impl UsbAccessoryService {
         }
         self.status.publish_with_device(
             "handshaking",
-            "已收到平板握手请求，正在建立有线会话",
+            "已收到设备握手请求，正在建立有线会话",
             Some(usb_device_info(
                 &info,
                 Some(&endpoints),
@@ -998,13 +998,13 @@ fn waiting_status(
     summaries: &[VisibleDeviceSummary],
 ) -> (&'static str, String) {
     if visible_devices == 0 {
-        return ("waiting", "等待 AirSlate 平板 USB 连接".to_owned());
+        return ("waiting", "等待 USB 连接".to_owned());
     }
     if initial_candidates == 0 {
         if summaries.iter().any(is_known_file_transfer_mode) {
             return (
                 "waiting_accessory",
-                "已识别平板，但当前为文件传输模式，Windows 未提供可进行配件协商的接口；请在平板 AirSlate 的有线 USB 页发起连接并授权，完成后点击重试"
+                "已识别设备，但当前为文件传输模式，Windows 未提供可进行配件协商的接口；请在设备的 AirSlate 有线 USB 页发起连接并授权，完成后点击重试"
                     .to_owned(),
             );
         }
@@ -2364,7 +2364,7 @@ mod tests {
             waiting_status(5, 0, &summaries),
             (
                 "waiting_accessory",
-                "已识别平板，但当前为文件传输模式，Windows 未提供可进行配件协商的接口；请在平板 AirSlate 的有线 USB 页发起连接并授权，完成后点击重试".to_owned()
+                "已识别设备，但当前为文件传输模式，Windows 未提供可进行配件协商的接口；请在设备的 AirSlate 有线 USB 页发起连接并授权，完成后点击重试".to_owned()
             )
         );
     }

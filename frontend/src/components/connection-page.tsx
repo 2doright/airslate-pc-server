@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, CircleHelp, Copy, Monitor, RefreshCw, TriangleAlert, Usb, Wifi } from 'lucide-react';
+import { Check, CircleHelp, Copy, Monitor, Plug, RefreshCw, TriangleAlert, Wifi } from 'lucide-react';
 import type { AppBootstrapDto, UsbStatusEvent } from '../lib/tauri';
 import { setSelectedMonitor } from '../lib/tauri';
 import { cn } from '../lib/cn';
@@ -48,7 +48,7 @@ export function ConnectionPage(props: {
         />
       </div>
 
-      <Section title="显示器" description="平板的笔输入将映射到所选显示器。">
+      <Section title="显示器" description="笔输入将映射到所选显示器。">
         {props.data.monitors.length > 0 ? (
           <Card className="list">
             <div role="radiogroup" aria-label="选择显示器" aria-disabled={props.busyKey === 'monitor'} onKeyDown={onRadioGroupKeyDown}>
@@ -114,7 +114,7 @@ function NetworkCard(props: { addresses: string[]; refreshing: boolean; onRefres
       {primary ? (
         <>
           <div className="tile__value tile__value--address">{primary}</div>
-          <p className="tile__detail">在平板 AirSlate 中输入此地址并连接</p>
+          <p className="tile__detail">在设备的 AirSlate 中输入此地址并连接</p>
           {others.length > 0 ? (
             <div className="tile__footer">
               <div className="address-list" aria-label="其他局域网地址">
@@ -149,8 +149,13 @@ function WiredCard(props: {
   return (
     <Card className="tile">
       <header className="tile__header">
-        <span className="tile__label"><Usb aria-hidden="true" />有线连接</span>
+        <span className="tile__label"><Plug aria-hidden="true" />有线连接</span>
         <div className="tile__actions">
+          {props.enabled ? (
+            <IconButton label="重新连接" onClick={props.onRetry} disabled={props.busy || !props.status.retryable}>
+              <RefreshCw className={props.busy ? 'spin' : undefined} />
+            </IconButton>
+          ) : null}
           <UsbHelp onOpenUsbSettings={props.onOpenUsbSettings} />
           <span title={props.enabled && state === 'connected' ? '有线连接使用中，断开后才能关闭有线模式' : undefined}>
             <Switch
@@ -168,14 +173,6 @@ function WiredCard(props: {
           {copy.title}
         </div>
         <p className="tile__detail" title={props.enabled ? props.status.detail : undefined}>{copy.detail}</p>
-      </div>
-      <div className="tile__footer">
-        {props.enabled && props.status.retryable ? (
-          <Button size="sm" onClick={props.onRetry} disabled={props.busy}>
-            <RefreshCw className={props.busy ? 'spin' : undefined} aria-hidden="true" />
-            重新连接
-          </Button>
-        ) : null}
       </div>
     </Card>
   );
@@ -231,16 +228,16 @@ function AppImageSetupCard(props: { onCopy: (text: string) => Promise<boolean> }
 function usbStatusCopy(status: UsbStatusEvent) {
   switch (status.state) {
     case 'waiting_accessory':
-      return { title: '等待授权', detail: '请在平板的 AirSlate 页面发起连接并授权' };
+      return { title: '等待授权', detail: '请在设备的 AirSlate 页面发起连接并授权' };
     case 'authorizing':
-      return { title: '等待授权', detail: '请在平板上允许 AirSlate 访问 USB' };
+      return { title: '等待授权', detail: '请在设备上允许 AirSlate 访问 USB' };
     case 'handshaking':
-      return { title: '正在连接', detail: '正在与平板建立有线会话' };
+      return { title: '正在连接', detail: '正在建立有线会话' };
     case 'connected':
       return { title: '已连接', detail: '有线连接已就绪，可以使用' };
     case 'error':
       return { title: '连接失败', detail: '请重新插拔 USB 数据线后重试' };
     default:
-      return { title: '未连接', detail: '连接平板后会自动开始' };
+      return { title: '未连接', detail: '连接设备后会自动开始' };
   }
 }

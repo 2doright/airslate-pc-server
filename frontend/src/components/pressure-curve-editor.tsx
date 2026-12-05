@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { PressureControlPointDto, PressureCurveDto } from '../lib/tauri';
 import { setPressureCurve } from '../lib/tauri';
-import { Card, Segmented } from './ui';
+import { Badge, Card, Segmented } from './ui';
 
 type PressurePresetKey = 'linear' | 'soft' | 'hard' | 's';
 
@@ -137,8 +137,11 @@ export function PressureCurveEditor(props: {
       </div>
 
       <div className="pressure__controls">
-        <div className="pressure__field">
-          <span className="field-label">预设</span>
+        <div className="pressure__presets">
+          <span className="pressure__presets-label">
+            预设
+            {activePreset ? null : <Badge>自定义</Badge>}
+          </span>
           <Segmented
             ariaLabel="压感曲线预设"
             value={activePreset}
@@ -153,7 +156,6 @@ export function PressureCurveEditor(props: {
               void commitCurve(curve);
             }}
           />
-          {activePreset ? null : <span className="pressure__custom">当前为自定义曲线，拖动控制点即可微调。</span>}
         </div>
         <dl className="stats">
           <div className="stat">

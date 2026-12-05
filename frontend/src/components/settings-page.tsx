@@ -50,7 +50,7 @@ export function SettingsPage(props: {
         <Card className="list">
           <Row
             title="开机自启"
-            description="登录系统后自动在后台运行，随时等待平板连接。"
+            description="登录系统后自动在后台运行，随时等待连接。"
             control={(
               <Switch
                 ariaLabel="开机自启"

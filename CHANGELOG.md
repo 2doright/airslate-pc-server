@@ -29,6 +29,12 @@
   switcher into the toolbar, and the connection status with its disconnect button into the sidebar
 - pick the target display from a list, copy the LAN address with one click, and jump from the
   wired-connection help straight to the USB interface setting
+- use single-glyph icons for the Connection page and the wired tile
+- group each mode's pages in a shared tray under the mode icon when the sidebar is folded
+- move the wired reconnect button into the wired tile's header next to its help button
+- show the Hover trail options beside their description and the pressure presets on one line,
+  marking a custom curve with a badge instead of an extra sentence
+- refer to the connected device instead of the tablet in connection status and hints
 
 ## 1.8.1 - 2026-11-13
 

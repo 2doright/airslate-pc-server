@@ -72,15 +72,19 @@ export function PenPage(props: {
 
       <Section title="降低延迟" description="在高频连续输入时，按需减少积压或优先处理新笔迹。">
         <Card className="list">
-          <Row title="Hover 轨迹保留" description={HOVER_MOVE_POLICIES[data.hoverMovePolicy].description} className="row--stacked">
-            <Segmented
-              ariaLabel="Hover 轨迹保留策略"
-              value={data.hoverMovePolicy}
-              disabled={busyKey === 'hover-move-policy'}
-              options={HOVER_MOVE_POLICIES}
-              onChange={(level) => void runAction('hover-move-policy', () => setHoverMovePolicy(level))}
-            />
-          </Row>
+          <Row
+            title="Hover 轨迹保留"
+            description={HOVER_MOVE_POLICIES[data.hoverMovePolicy].description}
+            control={(
+              <Segmented
+                ariaLabel="Hover 轨迹保留策略"
+                value={data.hoverMovePolicy}
+                disabled={busyKey === 'hover-move-policy'}
+                options={HOVER_MOVE_POLICIES}
+                onChange={(level) => void runAction('hover-move-policy', () => setHoverMovePolicy(level))}
+              />
+            )}
+          />
           <Row
             title="单笔最新优先"
             description="同一笔迹积压时，只保留最新移动点，降低长笔迹延迟。"

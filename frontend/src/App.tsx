@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { Command, Info, Keyboard, Link2, PenTool, Power, Settings, Sparkles, Spline, Touchpad } from 'lucide-react';
+import { Command, Info, Keyboard, PenTool, Power, Radio, Settings, Sparkles, Spline, Touchpad } from 'lucide-react';
 import { AboutPage, ROADMAP_URL, hasAvailableUpdate } from './components/about-page';
 import { ComingSoonPage } from './components/coming-soon-page';
 import { ConnectionPage } from './components/connection-page';
@@ -49,7 +49,7 @@ export function App() {
   const [hasActiveSession, setHasActiveSession] = useState(false);
   const [usbStatus, setUsbStatus] = useState<UsbStatusEvent>({
     state: 'waiting',
-    detail: '等待 AirSlate 平板 USB 连接',
+    detail: '等待 USB 连接',
     retryable: true,
     device: null,
   });
@@ -247,7 +247,7 @@ export function App() {
               key: 'tablet',
               label: TABLET_MODE,
               icon: <PenTool />,
-              children: [navItem('connection', <Link2 />), navItem('pen', <Spline />), navItem('shortcuts', <Command />)],
+              children: [navItem('connection', <Radio />), navItem('pen', <Spline />), navItem('shortcuts', <Command />)],
             },
             navItem('touchpad', <Touchpad />, '即将推出'),
             navItem('keyboard', <Keyboard />, '即将推出'),
@@ -309,14 +309,14 @@ export function App() {
             <ComingSoonPage
               icon={<Touchpad />}
               title="触控板模式"
-              description="把平板当作电脑的触控板使用。这项功能正在开发中，完成后会在新版本中推出。"
+              description="把设备当作电脑的触控板使用。这项功能正在开发中，完成后会在新版本中推出。"
               onOpenRoadmap={() => handleOpenExternal(ROADMAP_URL)}
             />
           ) : page === 'keyboard' ? (
             <ComingSoonPage
               icon={<Keyboard />}
               title="键盘模式"
-              description="把平板当作电脑的键盘使用。这项功能正在开发中，完成后会在新版本中推出。"
+              description="把设备当作电脑的键盘使用。这项功能正在开发中，完成后会在新版本中推出。"
               onOpenRoadmap={() => handleOpenExternal(ROADMAP_URL)}
             />
           ) : page === 'shortcuts' ? (
@@ -364,8 +364,8 @@ function SidebarFooter(props: {
   onOpenAbout: () => void;
 }) {
   const { data, updater } = props;
-  const sessionTitle = props.hasActiveSession ? '平板已连接' : '等待平板连接';
-  const sessionDetail = props.hasActiveSession ? '会话进行中' : '在平板上发起连接';
+  const sessionTitle = props.hasActiveSession ? '已连接' : '等待连接';
+  const sessionDetail = props.hasActiveSession ? '会话进行中' : '在设备上发起连接';
   const update = hasAvailableUpdate(updater) && updater.info ? updater.info.availableVersion : null;
 
   return (
@@ -418,7 +418,7 @@ function SidebarFooter(props: {
             type="button"
             className="sidebar-status__action"
             aria-label="断开现有/残留连接"
-            title={props.collapsed ? '平板已连接 · 点击断开连接' : '断开现有/残留连接'}
+            title={props.collapsed ? '已连接 · 点击断开连接' : '断开现有/残留连接'}
             onClick={props.onDisconnect}
             disabled={!data || props.disconnecting}
           >

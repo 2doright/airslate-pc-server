@@ -413,10 +413,33 @@ pre {
   clip-path: inset(50%);
 }
 
+/* In the rail a mode's pages sit in a shared tray beneath the mode's smaller, dimmed icon. The tray
+   spills into the 2px row gaps only, so rows keep their expanded positions and no neighbour is covered. */
 .sidebar--rail .nav-list--nested {
+  position: relative;
+  isolation: isolate;
   margin-left: 0;
   padding-left: 0;
   border-left-color: transparent;
+}
+
+.sidebar--rail .nav-list--nested::before {
+  content: '';
+  position: absolute;
+  inset: -2px 0;
+  z-index: -1;
+  border-radius: 10px;
+  background: var(--bg-inset);
+}
+
+.sidebar--rail .nav-list--nested .nav-item {
+  width: 36px;
+  margin-inline: auto;
+}
+
+.sidebar--rail .nav-parent__row svg {
+  width: 14px;
+  height: 14px;
 }
 
 .nav-group__label {
@@ -1500,11 +1523,6 @@ pre {
   flex-shrink: 0;
 }
 
-.row--stacked .row__body > .segmented {
-  align-self: flex-start;
-  margin-top: 10px;
-}
-
 .row--nested {
   padding-left: 40px;
   background: var(--bg-subtle);
@@ -2021,26 +2039,25 @@ pre {
   gap: 24px;
 }
 
-.pressure__field {
+.pressure__presets {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
 }
 
-.pressure__custom {
-  color: var(--text-tertiary);
-  font-size: 12px;
+.pressure__presets-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 550;
 }
 
 .stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-}
-
-.pressure__field .segmented {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .stat {
