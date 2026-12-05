@@ -591,10 +591,6 @@ pre {
   transform: translateX(calc(var(--switch-w) - var(--switch-h)));
 }
 
-.sidebar-status {
-  min-height: 44px;
-}
-
 .session-dot {
   width: 8px;
   height: 8px;
@@ -609,39 +605,29 @@ pre {
   animation: none;
 }
 
-.sidebar-status__body {
-  display: flex;
-  flex-direction: column;
+.sidebar-status__title {
   flex: 1;
   min-width: 0;
-  line-height: 1.35;
-}
-
-.sidebar-status__title {
   overflow: hidden;
   color: var(--text);
-  font-size: 12.5px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-}
-
-.sidebar-status__detail {
-  overflow: hidden;
-  color: var(--text-tertiary);
-  font-size: 11.5px;
-  font-weight: 400;
   text-overflow: ellipsis;
 }
 
 .sidebar-status__action {
+  display: grid;
+  place-items: center;
   flex-shrink: 0;
+  width: 26px;
   height: 26px;
-  padding: 0 8px;
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 500;
   transition: background-color 120ms var(--ease), color 120ms var(--ease);
+}
+
+.sidebar-status__action svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.8;
 }
 
 .sidebar-status__action:hover:not(:disabled) {
@@ -671,8 +657,7 @@ pre {
 }
 
 /* Visually hidden but still read by screen readers, so the live status keeps announcing. */
-.sidebar--rail .sidebar-status__body,
-.sidebar--rail .sidebar-status__action-label {
+.sidebar--rail .sidebar-status__title {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -686,8 +671,11 @@ pre {
   inset: 0;
   width: 100%;
   height: 100%;
-  padding: 0;
   border-radius: var(--radius-md);
+}
+
+.sidebar--rail .sidebar-status__action svg {
+  display: none;
 }
 
 .main {
@@ -2453,9 +2441,7 @@ pre {
 .identity__icon {
   width: 56px;
   height: 56px;
-  border-radius: 14px;
-  background: var(--bg-subtle);
-  box-shadow: 0 0 0 1px var(--border), 0 4px 12px -4px rgba(16, 16, 24, 0.15);
+  filter: drop-shadow(0 4px 8px rgba(29, 79, 216, 0.35));
 }
 
 .identity__body {

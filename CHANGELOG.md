@@ -35,6 +35,8 @@
 - show the Hover trail options beside their description and the pressure presets on one line,
   marking a custom curve with a badge instead of an extra sentence
 - refer to the connected device instead of the tablet in connection status and hints
+- replace the app icon with a calligraphic A whose crossbar lifts off as a pen stroke over a translucent slate
+- show only the connection state in the sidebar, with a stop icon button to disconnect
 
 ## 1.8.1 - 2026-11-13
 

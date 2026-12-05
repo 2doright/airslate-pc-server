@@ -1,5 +1,5 @@
 import { ArrowUpRight, CircleHelp, ExternalLink, Map as MapIcon, MessagesSquare, Star } from 'lucide-react';
-import foregroundIcon from '../assets/foreground.png';
+import logo from '../assets/logo.svg';
 import type { AppUpdaterState } from '../hooks/use-app-updater';
 import { setUpdateChannel, type AppBootstrapDto } from '../lib/tauri';
 import { Badge, Button, Card, Row, Section, Switch } from './ui';
@@ -37,7 +37,7 @@ export function AboutPage(props: {
   return (
     <div className="page">
       <Card className="identity">
-        <img className="identity__icon" src={foregroundIcon} alt="" />
+        <img className="identity__icon" src={logo} alt="" />
         <div className="identity__body">
           <h2>AirSlate PC Server</h2>
           <div className="identity__meta">

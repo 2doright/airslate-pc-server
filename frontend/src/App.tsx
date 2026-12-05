@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { Command, Info, Keyboard, PenTool, Power, Radio, Settings, Sparkles, Spline, Touchpad } from 'lucide-react';
+import { CircleStop, Command, Info, Keyboard, PenTool, Power, Radio, Settings, Sparkles, Spline, Touchpad } from 'lucide-react';
 import { AboutPage, ROADMAP_URL, hasAvailableUpdate } from './components/about-page';
 import { ComingSoonPage } from './components/coming-soon-page';
 import { ConnectionPage } from './components/connection-page';
@@ -365,7 +365,6 @@ function SidebarFooter(props: {
 }) {
   const { data, updater } = props;
   const sessionTitle = props.hasActiveSession ? '已连接' : '等待连接';
-  const sessionDetail = props.hasActiveSession ? '会话进行中' : '在设备上发起连接';
   const update = hasAvailableUpdate(updater) && updater.info ? updater.info.availableVersion : null;
 
   return (
@@ -409,10 +408,7 @@ function SidebarFooter(props: {
         <span className="sidebar-row__icon" aria-hidden="true">
           <span className={props.hasActiveSession ? 'session-dot session-dot--online' : 'session-dot'} />
         </span>
-        <span className="sidebar-status__body" role="status" aria-live="polite">
-          <span className="sidebar-status__title">{sessionTitle}</span>
-          <span className="sidebar-status__detail">{sessionDetail}</span>
-        </span>
+        <span className="sidebar-status__title" role="status" aria-live="polite">{sessionTitle}</span>
         {props.hasActiveSession ? (
           <button
             type="button"
@@ -422,7 +418,7 @@ function SidebarFooter(props: {
             onClick={props.onDisconnect}
             disabled={!data || props.disconnecting}
           >
-            <span className="sidebar-status__action-label">断开</span>
+            <CircleStop aria-hidden="true" />
           </button>
         ) : null}
       </div>
