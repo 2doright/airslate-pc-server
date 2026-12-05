@@ -398,7 +398,6 @@ function SidebarFooter(props: {
         >
           <span className="sidebar-row__icon" aria-hidden="true">
             <Power />
-            <span className="sidebar-row__badge" />
           </span>
           <span className="sidebar-row__label">开机自启</span>
           <span className="switch switch--sm sidebar-row__switch" aria-hidden="true"><span className="switch__thumb" /></span>

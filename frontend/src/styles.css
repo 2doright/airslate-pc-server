@@ -548,7 +548,6 @@ pre {
   position: absolute;
   top: -2px;
   right: -3px;
-  display: none;
   width: 7px;
   height: 7px;
   border: 1.5px solid var(--bg-window);
@@ -568,10 +567,6 @@ pre {
 
 .sidebar-row--update .sidebar-row__icon {
   color: var(--accent);
-}
-
-.sidebar-row--update .sidebar-row__badge {
-  display: block;
 }
 
 .sidebar-row__pill {
@@ -651,9 +646,12 @@ pre {
   display: none;
 }
 
-.sidebar--rail .sidebar-row--switch[aria-checked='true'] .sidebar-row__badge {
-  display: block;
-  background: var(--success);
+/* In the rail the switch is hidden, so the row itself shows the "on" state: a pressed, accent-tinted
+   button, which reads by its backing as well as its colour. */
+.sidebar--rail .sidebar-row--switch[aria-checked='true'],
+.sidebar--rail .sidebar-row--switch[aria-checked='true']:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 /* Visually hidden but still read by screen readers, so the live status keeps announcing. */

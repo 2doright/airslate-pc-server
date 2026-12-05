@@ -37,6 +37,7 @@
 - refer to the connected device instead of the tablet in connection status and hints
 - replace the app icon with a calligraphic A whose crossbar lifts off as a pen stroke over a translucent slate
 - show only the connection state in the sidebar, with a stop icon button to disconnect
+- show auto-start as a pressed, tinted button in the folded sidebar while it is on, instead of adding a dot to its icon
 
 ## 1.8.1 - 2026-11-13
 
