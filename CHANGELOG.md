@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## Unreleased
+## 2.0.0 - 2026-12-05
 
 - add an optional Windows mouse-output compatibility mode with immediate switching for applications that only read mouse input, with pen pressure unavailable while enabled
 - fix pen and shortcut input on macOS only working when the app was launched from Terminal; the Accessibility permission now belongs to AirSlate PC Server and stays granted across updates
