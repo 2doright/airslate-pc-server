@@ -732,16 +732,6 @@ impl AppRuntime {
         config.save(&self.config_path)
     }
 
-    pub fn set_show_launch_at_startup_on_main_page(&self, enabled: bool) -> Result<(), AppError> {
-        let mut config = self
-            .config
-            .lock()
-            .map_err(|_| AppError::StatePoisoned("config"))?;
-        config.show_launch_at_startup_on_main_page = enabled;
-        config.normalize();
-        config.save(&self.config_path)
-    }
-
     pub fn set_latest_contact_move_only(&self, enabled: bool) -> Result<(), AppError> {
         let mut config = self
             .config

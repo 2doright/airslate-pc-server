@@ -173,17 +173,6 @@ pub fn set_launch_at_startup(
 }
 
 #[tauri::command]
-pub fn set_show_launch_at_startup_on_main_page(
-    state: State<'_, AppContext>,
-    enabled: bool,
-) -> Result<(), String> {
-    state
-        .runtime
-        .set_show_launch_at_startup_on_main_page(enabled)
-        .map_err(error_message)
-}
-
-#[tauri::command]
 pub fn set_latest_contact_move_only(
     state: State<'_, AppContext>,
     enabled: bool,

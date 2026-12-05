@@ -70,7 +70,6 @@ export interface AppBootstrapDto {
   updateChannel: UpdateChannel;
   configVersion: number;
   launchAtStartup: boolean;
-  showLaunchAtStartupOnMainPage: boolean;
   latestContactMoveOnly: boolean;
   latestContactMoveToleranceMs: number;
   hoverMovePolicy: HoverMovePolicyLevel;
@@ -169,10 +168,6 @@ export async function setPressureCurve(curve: PressureCurveDto) {
 
 export async function setLaunchAtStartup(enabled: boolean) {
   return invoke('set_launch_at_startup', { enabled });
-}
-
-export async function setShowLaunchAtStartupOnMainPage(enabled: boolean) {
-  return invoke('set_show_launch_at_startup_on_main_page', { enabled });
 }
 
 export async function setLatestContactMoveOnly(enabled: boolean) {

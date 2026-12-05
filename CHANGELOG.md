@@ -37,10 +37,11 @@
 - refer to the connected device instead of the tablet in connection status and hints
 - replace the app icon with a calligraphic A whose crossbar lifts off as a pen stroke over a translucent slate
 - show only the connection state in the sidebar, with a stop icon button to disconnect
-- tint the auto-start icon in the folded sidebar while it is on, instead of adding a dot to it
 - reorganize the README around the new interface, with new screenshots and a separate FAQ section
 - color the sidebar's disconnect icon red
-- move Settings and About to the bottom of the sidebar, next to auto-start and the connection state, and enlarge the sidebar title
+- move Settings and About to the bottom of the sidebar, between a found update and the connection state, each group set apart by a divider, and enlarge the sidebar title
+- remove the auto-start switch from the sidebar together with its "show in sidebar" setting; auto-start stays in Settings
+- drop the redundant "update" pill from the sidebar's new-version row; the row itself opens About
 - move the prerelease-updates switch into the app card on the About page, without the long description, and show the update section only when a new version is available
 - credit HechaoYannet in About for the Windows mouse-output compatibility mode (PR #99)
 

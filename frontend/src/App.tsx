@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { CircleStop, Command, Info, Keyboard, PenTool, Power, Radio, Settings, Sparkles, Spline, Touchpad } from 'lucide-react';
+import { CircleStop, Command, Info, Keyboard, PenTool, Radio, Settings, Sparkles, Spline, Touchpad } from 'lucide-react';
 import { AboutPage, ROADMAP_URL, hasAvailableUpdate } from './components/about-page';
 import { ComingSoonPage } from './components/coming-soon-page';
 import { ConnectionPage } from './components/connection-page';
@@ -21,9 +21,7 @@ import {
   openExternal,
   retryUsbConnection,
   setBindingKeys,
-  setLaunchAtStartup,
   setRadialOuterSlot,
-  setShowLaunchAtStartupOnMainPage,
   setWiredConnectionEnabled,
 } from './lib/tauri';
 
@@ -257,15 +255,12 @@ export function App() {
       footerNav={[navItem('settings', <Settings />), navItem('about', <Info />)]}
       sidebar={sidebar}
       sidebarNotice={(rail) => <SidebarUpdate collapsed={rail} updater={updater} onOpenAbout={() => navigate('about')} />}
-      sidebarFooter={(rail) => (
-        <SidebarFooter
+      sidebarStatus={(rail) => (
+        <SidebarStatus
           collapsed={rail}
-          data={data}
           hasActiveSession={hasActiveSession}
-          disconnecting={disconnecting}
-          startupBusy={loading || refreshing || busyKey === 'launch-at-startup'}
+          disconnectDisabled={!data || disconnecting}
           onDisconnect={() => void handleDisconnect()}
-          onToggleStartup={(enabled) => void runAction('launch-at-startup', () => setLaunchAtStartup(enabled))}
         />
       )}
       title={PAGE_TITLES[page]}
@@ -334,7 +329,6 @@ export function App() {
               sidebarAutoExpand={sidebar.autoExpand}
               onSidebarAutoExpandChange={sidebar.setAutoExpand}
               runAction={runAction}
-              setShowLaunchAtStartupOnMainPage={setShowLaunchAtStartupOnMainPage}
             />
           ) : (
             <AboutPage
@@ -369,62 +363,37 @@ function SidebarUpdate(props: { collapsed: boolean; updater: AppUpdaterState; on
         <span className="sidebar-row__badge" />
       </span>
       <span className="sidebar-row__label">新版本 v{update}</span>
-      <span className="sidebar-row__pill">更新</span>
     </button>
   );
 }
 
-function SidebarFooter(props: {
+function SidebarStatus(props: {
   collapsed: boolean;
-  data: AppBootstrapDto | null;
   hasActiveSession: boolean;
-  disconnecting: boolean;
-  startupBusy: boolean;
+  disconnectDisabled: boolean;
   onDisconnect: () => void;
-  onToggleStartup: (enabled: boolean) => void;
 }) {
-  const { data } = props;
   const sessionTitle = props.hasActiveSession ? '已连接' : '等待连接';
 
   return (
-    <>
-      {data?.showLaunchAtStartupOnMainPage ? (
+    <div className="sidebar-status" title={props.collapsed ? sessionTitle : undefined}>
+      <span className="sidebar-row__icon" aria-hidden="true">
+        <span className={props.hasActiveSession ? 'session-dot session-dot--online' : 'session-dot'} />
+      </span>
+      <span className="sidebar-status__title" role="status" aria-live="polite">{sessionTitle}</span>
+      {props.hasActiveSession ? (
         <button
           type="button"
-          role="switch"
-          aria-checked={data.launchAtStartup}
-          aria-label="开机自启"
-          title={props.collapsed ? `开机自启：${data.launchAtStartup ? '已开启' : '已关闭'}` : undefined}
-          className="sidebar-row sidebar-row--switch"
-          disabled={props.startupBusy}
-          onClick={() => props.onToggleStartup(!data.launchAtStartup)}
+          className="sidebar-status__action"
+          aria-label="断开现有/残留连接"
+          title={props.collapsed ? '已连接 · 点击断开连接' : '断开现有/残留连接'}
+          onClick={props.onDisconnect}
+          disabled={props.disconnectDisabled}
         >
-          <span className="sidebar-row__icon" aria-hidden="true">
-            <Power />
-          </span>
-          <span className="sidebar-row__label">开机自启</span>
-          <span className="switch switch--sm sidebar-row__switch" aria-hidden="true"><span className="switch__thumb" /></span>
+          <CircleStop aria-hidden="true" />
         </button>
       ) : null}
-      <div className="sidebar-status" title={props.collapsed ? sessionTitle : undefined}>
-        <span className="sidebar-row__icon" aria-hidden="true">
-          <span className={props.hasActiveSession ? 'session-dot session-dot--online' : 'session-dot'} />
-        </span>
-        <span className="sidebar-status__title" role="status" aria-live="polite">{sessionTitle}</span>
-        {props.hasActiveSession ? (
-          <button
-            type="button"
-            className="sidebar-status__action"
-            aria-label="断开现有/残留连接"
-            title={props.collapsed ? '已连接 · 点击断开连接' : '断开现有/残留连接'}
-            onClick={props.onDisconnect}
-            disabled={!data || props.disconnecting}
-          >
-            <CircleStop aria-hidden="true" />
-          </button>
-        ) : null}
-      </div>
-    </>
+    </div>
   );
 }
 

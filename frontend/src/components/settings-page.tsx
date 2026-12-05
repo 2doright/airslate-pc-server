@@ -14,7 +14,6 @@ export function SettingsPage(props: {
   sidebarAutoExpand: boolean;
   onSidebarAutoExpandChange: (enabled: boolean) => void;
   runAction: (key: string, action: () => Promise<unknown>) => Promise<void>;
-  setShowLaunchAtStartupOnMainPage: (enabled: boolean) => Promise<unknown>;
 }) {
   const [usbInterface, setUsbInterfaceValue] = useState(() => displayUsbInterfaceInput(props.data.usbInterface));
   const [usbScannerOpen, setUsbScannerOpen] = useState(false);
@@ -73,18 +72,6 @@ export function SettingsPage(props: {
                 ariaLabel="悬停自动展开侧边栏"
                 checked={props.sidebarAutoExpand}
                 onChange={props.onSidebarAutoExpandChange}
-              />
-            )}
-          />
-          <Row
-            title="在侧边栏显示开机自启开关"
-            description="在侧边栏底部提供快捷开关，无需进入设置即可切换。"
-            control={(
-              <Switch
-                ariaLabel="在侧边栏显示开机自启开关"
-                checked={props.data.showLaunchAtStartupOnMainPage}
-                disabled={props.busyKey === 'show-launch-at-startup-on-main-page'}
-                onChange={(enabled) => void props.runAction('show-launch-at-startup-on-main-page', () => props.setShowLaunchAtStartupOnMainPage(enabled))}
               />
             )}
           />

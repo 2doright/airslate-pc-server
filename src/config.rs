@@ -92,10 +92,6 @@ fn parse_hex_byte(value: &str) -> Result<u8, String> {
     u8::from_str_radix(value, 16).map_err(|_| format!("{value} 不是有效的两位十六进制数"))
 }
 
-fn default_show_launch_at_startup_on_main_page() -> bool {
-    true
-}
-
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct PressureCurveControlPoint {
@@ -228,8 +224,6 @@ pub struct Config {
     pub config_version: u32,
     pub app_name: String,
     pub launch_at_startup: bool,
-    #[serde(default = "default_show_launch_at_startup_on_main_page")]
-    pub show_launch_at_startup_on_main_page: bool,
     pub latest_contact_move_only: bool,
     pub latest_contact_move_tolerance_ms: u32,
     pub hover_move_policy: HoverMovePolicy,
@@ -255,7 +249,6 @@ impl Default for Config {
             config_version: CONFIG_VERSION,
             app_name: "airslate_pc_server".to_string(),
             launch_at_startup: false,
-            show_launch_at_startup_on_main_page: true,
             latest_contact_move_only: false,
             latest_contact_move_tolerance_ms: 0,
             hover_move_policy: HoverMovePolicy::default(),
@@ -405,18 +398,6 @@ mod tests {
                 })),
             Some(&ShortcutAction::HoldKeys(vec![KeyCode::Z]))
         );
-    }
-
-    #[test]
-    fn config_defaults_to_showing_launch_at_startup_on_main_page() {
-        let config = Config::default();
-        let raw = toml::to_string_pretty(&config).expect("config should serialize");
-        let mut table = toml::from_str::<toml::Table>(&raw).expect("config should be a table");
-        table.remove("show_launch_at_startup_on_main_page");
-        let old_raw = toml::to_string(&table).expect("old config should serialize");
-        let restored = toml::from_str::<Config>(&old_raw).expect("old config should deserialize");
-
-        assert!(restored.show_launch_at_startup_on_main_page);
     }
 
     #[test]

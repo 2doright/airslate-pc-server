@@ -472,8 +472,6 @@ pre {
   flex-direction: column;
   gap: 2px;
   margin-top: auto;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
 }
 
 .app--sidebar-collapsed .sidebar-slot {
@@ -569,23 +567,6 @@ pre {
   color: var(--accent);
 }
 
-.sidebar-row__pill {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 11.5px;
-  font-weight: 600;
-}
-
-.sidebar-row--switch[aria-checked='true'] .sidebar-row__switch {
-  background: var(--accent);
-}
-
-.sidebar-row--switch[aria-checked='true'] .sidebar-row__switch .switch__thumb {
-  transform: translateX(calc(var(--switch-w) - var(--switch-h)));
-}
-
 .session-dot {
   width: 8px;
   height: 8px;
@@ -639,15 +620,8 @@ pre {
   padding: 0;
 }
 
-.sidebar--rail .sidebar-row__label,
-.sidebar--rail .sidebar-row__pill,
-.sidebar--rail .sidebar-row__switch {
+.sidebar--rail .sidebar-row__label {
   display: none;
-}
-
-/* In the rail the switch is hidden, so the icon itself takes the switch's "on" colour. */
-.sidebar--rail .sidebar-row--switch[aria-checked='true'] .sidebar-row__icon {
-  color: var(--accent);
 }
 
 /* Visually hidden but still read by screen readers, so the live status keeps announcing. */

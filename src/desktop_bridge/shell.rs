@@ -54,7 +54,6 @@ pub fn run() -> Result<(), AppError> {
             crate::desktop_bridge::commands::set_selected_monitor,
             crate::desktop_bridge::commands::set_pressure_curve,
             crate::desktop_bridge::commands::set_launch_at_startup,
-            crate::desktop_bridge::commands::set_show_launch_at_startup_on_main_page,
             crate::desktop_bridge::commands::set_latest_contact_move_only,
             crate::desktop_bridge::commands::set_latest_contact_move_tolerance_ms,
             crate::desktop_bridge::commands::set_hover_move_policy,
