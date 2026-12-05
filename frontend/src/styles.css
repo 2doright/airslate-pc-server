@@ -646,11 +646,8 @@ pre {
   display: none;
 }
 
-/* In the rail the switch is hidden, so the row itself shows the "on" state: a pressed, accent-tinted
-   button, which reads by its backing as well as its colour. */
-.sidebar--rail .sidebar-row--switch[aria-checked='true'],
-.sidebar--rail .sidebar-row--switch[aria-checked='true']:hover:not(:disabled) {
-  background: var(--accent-soft);
+/* In the rail the switch is hidden, so the icon itself takes the switch's "on" colour. */
+.sidebar--rail .sidebar-row--switch[aria-checked='true'] .sidebar-row__icon {
   color: var(--accent);
 }
 
