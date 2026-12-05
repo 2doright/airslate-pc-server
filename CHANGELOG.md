@@ -39,6 +39,10 @@
 - show only the connection state in the sidebar, with a stop icon button to disconnect
 - tint the auto-start icon in the folded sidebar while it is on, instead of adding a dot to it
 - reorganize the README around the new interface, with new screenshots and a separate FAQ section
+- color the sidebar's disconnect icon red
+- move Settings and About to the bottom of the sidebar, next to auto-start and the connection state, and enlarge the sidebar title
+- move the prerelease-updates switch into the app card on the About page, without the long description, and show the update section only when a new version is available
+- credit HechaoYannet in About for the Windows mouse-output compatibility mode (PR #99)
 
 ## 1.8.1 - 2026-11-13
 

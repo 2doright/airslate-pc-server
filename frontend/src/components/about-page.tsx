@@ -16,8 +16,9 @@ const COMMUNITY_LINKS = [
 ];
 
 const CREDITS = [
-  { user: 'Hibanaw', platform: 'macOS', pull: 6 },
-  { user: 'octopustank', platform: 'Linux', pull: 78 },
+  { user: 'Hibanaw', contribution: '为 macOS 平台提供基本支持', pull: 6 },
+  { user: 'octopustank', contribution: '为 Linux 平台提供基本支持', pull: 78 },
+  { user: 'HechaoYannet', contribution: '为 Windows 平台提供鼠标输出兼容模式', pull: 99 },
 ];
 
 export function hasAvailableUpdate(updater: AppUpdaterState) {
@@ -36,43 +37,46 @@ export function AboutPage(props: {
 
   return (
     <div className="page">
-      <Card className="identity">
-        <img className="identity__icon" src={logo} alt="" />
-        <div className="identity__body">
-          <h2>AirSlate PC Server</h2>
-          <div className="identity__meta">
-            <Badge>v{updater.currentVersion ?? '…'}</Badge>
-            <UpdateStatus updater={updater} />
+      <Card className="identity list">
+        <div className="identity__main">
+          <img className="identity__icon" src={logo} alt="" />
+          <div className="identity__body">
+            <h2>AirSlate PC Server</h2>
+            <div className="identity__meta">
+              <Badge>v{updater.currentVersion ?? '…'}</Badge>
+              <UpdateStatus updater={updater} />
+            </div>
+          </div>
+          <div className="identity__actions">
+            <Button onClick={() => props.onOpenExternal(GITHUB_URL)}>
+              <ExternalLink aria-hidden="true" />
+              GitHub
+            </Button>
+            <UpdateAction distribution={props.data.distribution} updater={updater} onOpenReleases={() => props.onOpenExternal(RELEASES_URL)} />
           </div>
         </div>
-        <div className="identity__actions">
-          <Button onClick={() => props.onOpenExternal(GITHUB_URL)}>
-            <ExternalLink aria-hidden="true" />
-            GitHub
-          </Button>
-          <UpdateAction distribution={props.data.distribution} updater={updater} onOpenReleases={() => props.onOpenExternal(RELEASES_URL)} />
-        </div>
+        {updater.supported ? (
+          <Row
+            title="接收测试版更新"
+            control={(
+              <Switch
+                ariaLabel="接收测试版更新"
+                checked={props.data.updateChannel === 'prerelease'}
+                disabled={props.busyKey === 'update-channel' || updater.phase === 'installing'}
+                onChange={(enabled) => void props.runAction('update-channel', async () => {
+                  await setUpdateChannel(enabled ? 'prerelease' : 'stable');
+                  await updater.checkForUpdates();
+                })}
+              />
+            )}
+          />
+        ) : null}
       </Card>
 
-      {updater.supported ? (
+      {hasAvailableUpdate(updater) && updater.info ? (
         <Section title="更新">
           <Card className="list">
-            <UpdateNotes updater={updater} />
-            <Row
-              title="接收测试版更新"
-              description="开启后检查更新也会提供测试版，可提前体验新功能，但可能不够稳定。关闭后只提供正式版，已安装的测试版会保留到更新的正式版发布。"
-              control={(
-                <Switch
-                  ariaLabel="接收测试版更新"
-                  checked={props.data.updateChannel === 'prerelease'}
-                  disabled={props.busyKey === 'update-channel' || updater.phase === 'installing'}
-                  onChange={(enabled) => void props.runAction('update-channel', async () => {
-                    await setUpdateChannel(enabled ? 'prerelease' : 'stable');
-                    await updater.checkForUpdates();
-                  })}
-                />
-              )}
-            />
+            <UpdateNotes info={updater.info} phase={updater.phase} progress={updater.progress} />
           </Card>
         </Section>
       ) : null}
@@ -98,7 +102,7 @@ export function AboutPage(props: {
             <li key={credit.user}>
               感谢{' '}
               <button type="button" className="text-link" onClick={() => props.onOpenExternal(`https://github.com/${credit.user}`)}>@{credit.user}</button>
-              {' '}为 {credit.platform} 平台提供基本支持（
+              {' '}{credit.contribution}（
               <button type="button" className="text-link" onClick={() => props.onOpenExternal(`${GITHUB_URL}/pull/${credit.pull}`)}>PR #{credit.pull}</button>
               ）
             </li>
@@ -109,9 +113,8 @@ export function AboutPage(props: {
   );
 }
 
-function UpdateNotes(props: { updater: AppUpdaterState }) {
-  const { info, phase, progress } = props.updater;
-  if (!hasAvailableUpdate(props.updater) || !info) return null;
+function UpdateNotes(props: { info: NonNullable<AppUpdaterState['info']>; phase: AppUpdaterState['phase']; progress: AppUpdaterState['progress'] }) {
+  const { info, phase, progress } = props;
   const highlights = extractReleaseHighlights(info.notes);
 
   return (

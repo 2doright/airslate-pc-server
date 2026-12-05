@@ -17,6 +17,9 @@ const PEEK_CLOSE_DELAY_MS = 220;
 export function Shell(props: {
   brandName: string;
   navGroups: NavGroup[];
+  footerNav: NavItem[];
+  /** Rows that appear on their own (such as a found update) go above the footer navigation, so its click targets never move. */
+  sidebarNotice: (rail: boolean) => ReactNode;
   sidebarFooter: (rail: boolean) => ReactNode;
   sidebar: SidebarPreferences;
   title: string;
@@ -135,7 +138,13 @@ export function Shell(props: {
               </section>
             ))}
           </nav>
-          <div className="sidebar__footer">{props.sidebarFooter(rail)}</div>
+          <div className="sidebar__footer">
+            {props.sidebarNotice(rail)}
+            <nav aria-label="应用">
+              <NavList items={props.footerNav} rail={rail} />
+            </nav>
+            {props.sidebarFooter(rail)}
+          </div>
         </aside>
       </div>
 

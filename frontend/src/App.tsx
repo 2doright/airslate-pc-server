@@ -253,20 +253,19 @@ export function App() {
             navItem('keyboard', <Keyboard />, '即将推出'),
           ],
         },
-        { key: 'app', items: [navItem('settings', <Settings />), navItem('about', <Info />)] },
       ]}
+      footerNav={[navItem('settings', <Settings />), navItem('about', <Info />)]}
       sidebar={sidebar}
+      sidebarNotice={(rail) => <SidebarUpdate collapsed={rail} updater={updater} onOpenAbout={() => navigate('about')} />}
       sidebarFooter={(rail) => (
         <SidebarFooter
           collapsed={rail}
           data={data}
-          updater={updater}
           hasActiveSession={hasActiveSession}
           disconnecting={disconnecting}
           startupBusy={loading || refreshing || busyKey === 'launch-at-startup'}
           onDisconnect={() => void handleDisconnect()}
           onToggleStartup={(enabled) => void runAction('launch-at-startup', () => setLaunchAtStartup(enabled))}
-          onOpenAbout={() => navigate('about')}
         />
       )}
       title={PAGE_TITLES[page]}
@@ -352,39 +351,43 @@ export function App() {
   );
 }
 
+function SidebarUpdate(props: { collapsed: boolean; updater: AppUpdaterState; onOpenAbout: () => void }) {
+  const { updater } = props;
+  if (!hasAvailableUpdate(updater) || !updater.info) return null;
+  const update = updater.info.availableVersion;
+
+  return (
+    <button
+      type="button"
+      className="sidebar-row sidebar-row--update"
+      aria-label={`发现新版本 v${update}，查看更新`}
+      title={props.collapsed ? `发现新版本 v${update}` : undefined}
+      onClick={props.onOpenAbout}
+    >
+      <span className="sidebar-row__icon" aria-hidden="true">
+        <Sparkles />
+        <span className="sidebar-row__badge" />
+      </span>
+      <span className="sidebar-row__label">新版本 v{update}</span>
+      <span className="sidebar-row__pill">更新</span>
+    </button>
+  );
+}
+
 function SidebarFooter(props: {
   collapsed: boolean;
   data: AppBootstrapDto | null;
-  updater: AppUpdaterState;
   hasActiveSession: boolean;
   disconnecting: boolean;
   startupBusy: boolean;
   onDisconnect: () => void;
   onToggleStartup: (enabled: boolean) => void;
-  onOpenAbout: () => void;
 }) {
-  const { data, updater } = props;
+  const { data } = props;
   const sessionTitle = props.hasActiveSession ? '已连接' : '等待连接';
-  const update = hasAvailableUpdate(updater) && updater.info ? updater.info.availableVersion : null;
 
   return (
     <>
-      {update ? (
-        <button
-          type="button"
-          className="sidebar-row sidebar-row--update"
-          aria-label={`发现新版本 v${update}，查看更新`}
-          title={props.collapsed ? `发现新版本 v${update}` : undefined}
-          onClick={props.onOpenAbout}
-        >
-          <span className="sidebar-row__icon" aria-hidden="true">
-            <Sparkles />
-            <span className="sidebar-row__badge" />
-          </span>
-          <span className="sidebar-row__label">新版本 v{update}</span>
-          <span className="sidebar-row__pill">更新</span>
-        </button>
-      ) : null}
       {data?.showLaunchAtStartupOnMainPage ? (
         <button
           type="button"
