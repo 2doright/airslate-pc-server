@@ -385,18 +385,21 @@ impl<T> RealtimeQueue<T> {
         Ok(state.events.len())
     }
 
+    /// Lets `mutate` reshape the queue for the incoming event, which is queued only when
+    /// `mutate` keeps it.
     fn push_mutating(
         &self,
         event: T,
-        mutate: impl FnOnce(&mut VecDeque<T>, &T),
+        mutate: impl FnOnce(&mut VecDeque<T>, &T) -> bool,
     ) -> Result<usize, ()> {
         let mut state = self.state.lock().map_err(|_| ())?;
         if state.closed {
             return Err(());
         }
-        mutate(&mut state.events, &event);
-        state.events.push_back(event);
-        self.ready.notify_one();
+        if mutate(&mut state.events, &event) {
+            state.events.push_back(event);
+            self.ready.notify_one();
+        }
         Ok(state.events.len())
     }
 
@@ -560,17 +563,17 @@ fn compact_stylus_queue(
     tolerance_ms: u64,
     hover_policy: HoverMovePolicy,
     preempt: bool,
-) {
+) -> bool {
     let StylusWorkerEvent::Stylus { session_id, sample } = incoming else {
-        return;
+        return true;
     };
-    // The worker drops a frame overtaken in transit, so it must not displace anything either.
+    // The worker drops a frame overtaken in transit, so it is neither queued nor displaces anything.
     if overtaken_in_queue(events, session_id, sample) {
-        return;
+        return false;
     }
     if preempt && sample.frame.event_type == StylusEventType::Down {
         events.retain(|event| !matches!(event, StylusWorkerEvent::Stylus { session_id: queued, .. } if queued == session_id));
-        return;
+        return true;
     }
     if latest_only
         && sample.frame.event_type == StylusEventType::Move
@@ -591,7 +594,7 @@ fn compact_stylus_queue(
         || sample.frame.flags.is_contact()
         || hover_policy == HoverMovePolicy::PreserveAll
     {
-        return;
+        return true;
     }
 
     for index in (0..events.len()).rev() {
@@ -626,6 +629,7 @@ fn compact_stylus_queue(
             events.remove(index);
         }
     }
+    true
 }
 
 /// Whether a frame of the session that is already queued is newer than `incoming`.
@@ -656,7 +660,7 @@ fn replaceable_moves_start(events: &VecDeque<StylusWorkerEvent>, session_id: &st
     });
     match boundary {
         None => 0,
-        Some(index) if is_in_contact(&events[index]) => index + 1,
+        Some(index) if is_down(&events[index]) => index + 1,
         Some(index) => index + 2,
     }
 }
@@ -665,8 +669,8 @@ fn is_contact_move(frame: &StylusFrame) -> bool {
     frame.event_type == StylusEventType::Move && frame.flags.is_contact()
 }
 
-fn is_in_contact(event: &StylusWorkerEvent) -> bool {
-    matches!(event, StylusWorkerEvent::Stylus { sample, .. } if sample.frame.flags.is_contact())
+fn is_down(event: &StylusWorkerEvent) -> bool {
+    matches!(event, StylusWorkerEvent::Stylus { sample, .. } if sample.frame.event_type == StylusEventType::Down)
 }
 
 fn can_coalesce_shortcut(queued: &ShortcutWorkerEvent, incoming: &ShortcutWorkerEvent) -> bool {
@@ -877,6 +881,7 @@ impl StylusWorker {
             .input_processing_settings
             .precise_anchor_correction_enabled
             .load(Ordering::Acquire);
+        let corrector_before = self.precise_anchor_corrector.clone();
         let drawn = self
             .precise_anchor_corrector
             .process(&frame, correction_enabled);
@@ -894,12 +899,17 @@ impl StylusWorker {
 
         match result {
             Ok(()) => self.record_command_state(&session_id, &command),
-            Err(error) => warn!(
-                session_id = %session_id,
-                seq = frame.seq,
-                error = %error,
-                "failed to inject stylus frame"
-            ),
+            Err(error) => {
+                // The sample was not drawn, so neither the contact change nor the landing it
+                // carried took place.
+                self.precise_anchor_corrector = corrector_before;
+                warn!(
+                    session_id = %session_id,
+                    seq = frame.seq,
+                    error = %error,
+                    "failed to inject stylus frame"
+                );
+            }
         }
     }
 
@@ -1443,7 +1453,7 @@ mod tests {
             contact_move(3, 3, 0.5),
         ]);
         let overtaken = contact_move(2, 2, 0.5);
-        compact_stylus_queue(
+        let queued = compact_stylus_queue(
             &mut events,
             &overtaken,
             true,
@@ -1452,6 +1462,7 @@ mod tests {
             false,
         );
 
+        assert!(!queued);
         assert_eq!(events.len(), 2);
     }
 

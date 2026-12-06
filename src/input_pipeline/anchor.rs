@@ -51,7 +51,7 @@ struct HoverObservation {
 /// Hover positions in sample order, timed on the tablet clock. Each position stays on screen
 /// until the next one is sampled, so a stationary pen that stops reporting keeps dwelling at its
 /// last position.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct HoverTrail {
     observations: VecDeque<HoverObservation>,
 }
@@ -291,7 +291,7 @@ fn shift_axis(value: u16, offset: i32) -> u16 {
 }
 
 /// Moves a stroke that was aimed with the hover cursor so it starts where the cursor was held.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct PreciseAnchorCorrector {
     hover_trail: HoverTrail,
     stroke_offset: Option<StrokeOffset>,
@@ -341,6 +341,8 @@ impl PreciseAnchorCorrector {
             self.reset();
         } else if frame.event_type == StylusEventType::Up {
             self.stroke_offset = None;
+            // A lift inside hover range is where the cursor starts hovering again.
+            self.hover_trail.observe(sampled_at, point);
         }
 
         drawn
@@ -585,6 +587,30 @@ mod tests {
         assert!(corrector.hover_trail.observations.len() <= 37);
 
         let down = down_at(&mut corrector, timeline_start, 2_010, (10_200, 8_100));
+        assert_eq!(down, (10_000, 8_000));
+    }
+
+    #[test]
+    fn a_lift_in_hover_range_starts_the_next_aim() {
+        let mut corrector = PreciseAnchorCorrector::default();
+        send_at(
+            &mut corrector,
+            0,
+            0,
+            StylusEventType::Down,
+            (true, true),
+            (5_000, 5_000),
+        );
+        send_at(
+            &mut corrector,
+            0,
+            10,
+            StylusEventType::Up,
+            (true, false),
+            (10_000, 8_000),
+        );
+
+        let down = down_at(&mut corrector, 0, 170, (10_100, 8_050));
         assert_eq!(down, (10_000, 8_000));
     }
 
