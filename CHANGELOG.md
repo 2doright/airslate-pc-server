@@ -7,6 +7,19 @@
 - disconnect from the collapsed sidebar: pointing at the connected status dot turns it into an
   unplug button
 - replace the stop icon next to the connection status with a labelled "断开" button
+- keep pen positions between screen pixels on macOS and Linux instead of rounding every sample
+  to a whole pixel, so slow diagonal and curved strokes no longer wobble; Windows synthetic pen
+  input only accepts whole pixels
+- stamp each Windows pen sample with the time the tablet took it, mapped onto the PC clock through
+  the lowest observed transport latency, so samples that Wi-Fi or USB deliver in bursts keep the
+  spacing they were drawn with for apps that use input timing
+- drop stylus frames overtaken in transit by a newer frame of the same session instead of drawing
+  them as a backward jump in the stroke; latency-reducing queue compaction never lets such a frame
+  replace the newer one
+- touch down or lift the pen whenever a frame's contact state changes, so a lost or overtaken
+  Down or Up frame no longer leaves the pen stuck on or off the screen
+- run smart pen-down correction on tablet coordinates and the tablet's own clock, and map the
+  corrected position to the screen once, on the monitor selected when the frame arrived
 
 ## 2.0.0 - 2026-12-05
 

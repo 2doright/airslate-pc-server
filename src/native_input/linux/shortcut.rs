@@ -219,8 +219,8 @@ fn build_events(
             events.push(syn_event());
         }
         ShortcutCommand::ClickAt { button, x, y } => {
-            events.push(abs_event(AbsoluteAxis::X, geometry.axis_x(*x)));
-            events.push(abs_event(AbsoluteAxis::Y, geometry.axis_y(*y)));
+            events.push(abs_event(AbsoluteAxis::X, geometry.axis_x(f64::from(*x))));
+            events.push(abs_event(AbsoluteAxis::Y, geometry.axis_y(f64::from(*y))));
             events.push(syn_event());
             events.push(key_event(keys::button_key(*button), 1));
             events.push(syn_event());
@@ -385,8 +385,9 @@ mod tests {
             y: 540,
         });
         assert_eq!(syn_count(&events), 3);
-        assert!(has(&events, AbsoluteAxis::X.code(), 960 * 32_767 / 1_919));
-        assert!(has(&events, AbsoluteAxis::Y.code(), 540 * 32_767 / 1_079));
+        // 960 / 1_919 and 540 / 1_079 of the axis range, to the nearest axis unit.
+        assert!(has(&events, AbsoluteAxis::X.code(), 16_392));
+        assert!(has(&events, AbsoluteAxis::Y.code(), 16_399));
         assert!(has(&events, Key::ButtonRight.code(), 1));
         assert!(has(&events, Key::ButtonRight.code(), 0));
     }

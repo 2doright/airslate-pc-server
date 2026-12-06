@@ -65,20 +65,22 @@ impl ScreenGeometry {
         })
     }
 
-    pub(super) fn axis_x(&self, desktop_x: i32) -> i32 {
+    pub(super) fn axis_x(&self, desktop_x: f64) -> i32 {
         map_axis(desktop_x, self.left, self.width)
     }
 
-    pub(super) fn axis_y(&self, desktop_y: i32) -> i32 {
+    pub(super) fn axis_y(&self, desktop_y: f64) -> i32 {
         map_axis(desktop_y, self.top, self.height)
     }
 }
 
-/// Maps a desktop pixel coordinate into the uinput axis range, clamped to it.
-fn map_axis(desktop: i32, origin: i32, extent: i32) -> i32 {
-    let denominator = i64::from((extent - 1).max(1));
-    let scaled = (i64::from(desktop - origin) * i64::from(AXIS_MAX)) / denominator;
-    scaled.clamp(0, i64::from(AXIS_MAX)) as i32
+/// Maps a desktop coordinate, which may lie between pixels, onto the uinput axis range,
+/// clamped to it.
+fn map_axis(desktop: f64, origin: i32, extent: i32) -> i32 {
+    let span = f64::from((extent - 1).max(1));
+    let scaled = (desktop - f64::from(origin)) * f64::from(AXIS_MAX) / span;
+    // Clamped to the axis range, which fits in i32.
+    scaled.round().clamp(0.0, f64::from(AXIS_MAX)) as i32
 }
 
 pub(super) fn event(kind: EventKind, code: u16, value: i32) -> sys::input_event {
