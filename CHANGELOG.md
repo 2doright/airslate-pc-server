@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## Unreleased
+## 2.0.1 - 2026-12-06
 
 - redesign the app icon on a pure white squircle with a bold faceted obsidian stylus-nib "A" and a sweeping cobalt pressure stroke for stronger presence across all sizes
 - keep the collapsed sidebar as an icon rail by default; hover expansion is now opt-in in Settings
