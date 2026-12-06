@@ -589,29 +589,28 @@ pre {
   text-overflow: ellipsis;
 }
 
+/* A stop control, not a label: the red unplug glyph says what the click does, and the soft red
+   tile on hover confirms it is the target. */
 .sidebar-status__action {
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  height: 24px;
-  padding: 0 9px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  transition: background-color 120ms var(--ease), border-color 120ms var(--ease), color 120ms var(--ease);
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-md);
+  color: var(--danger);
+  transition: background-color 120ms var(--ease);
 }
 
 .sidebar-status__action-icon {
-  display: none;
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.8;
 }
 
 .sidebar-status__action:hover:not(:disabled),
 .sidebar-status__action:focus-visible {
-  border-color: transparent;
   background: var(--danger-soft);
-  color: var(--danger);
 }
 
 .sidebar-status__action:disabled {
@@ -642,21 +641,13 @@ pre {
 .sidebar--rail .sidebar-status__action {
   position: absolute;
   inset: 0;
+  width: 100%;
   height: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-md);
-}
-
-.sidebar--rail .sidebar-status__action-label {
-  display: none;
 }
 
 .sidebar--rail .sidebar-status__action-icon {
-  display: block;
   width: 16px;
   height: 16px;
-  stroke-width: 1.8;
   opacity: 0;
   transition: opacity 120ms var(--ease);
 }
