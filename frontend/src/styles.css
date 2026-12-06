@@ -2433,7 +2433,7 @@ pre {
 .identity__icon {
   width: 56px;
   height: 56px;
-  filter: drop-shadow(0 4px 8px rgba(29, 79, 216, 0.35));
+  filter: drop-shadow(0 2px 6px rgba(15, 23, 42, 0.14)) drop-shadow(0 1px 2px rgba(15, 23, 42, 0.08));
 }
 
 .identity__body {
