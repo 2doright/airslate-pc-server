@@ -81,8 +81,8 @@ impl MacosTabletState {
 
     fn inject(&mut self, command: PenInjectionCommand) -> Result<(), AppError> {
         let point = CGPoint {
-            x: f64::from(command.x),
-            y: f64::from(command.y),
+            x: command.x,
+            y: command.y,
         };
         if command.in_range && !self.is_in_proximity {
             self.post_proximity_event(true)?;

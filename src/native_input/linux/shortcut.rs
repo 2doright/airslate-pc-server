@@ -219,8 +219,8 @@ fn build_events(
             events.push(syn_event());
         }
         ShortcutCommand::ClickAt { button, x, y } => {
-            events.push(abs_event(AbsoluteAxis::X, geometry.axis_x(*x)));
-            events.push(abs_event(AbsoluteAxis::Y, geometry.axis_y(*y)));
+            events.push(abs_event(AbsoluteAxis::X, geometry.axis_x(f64::from(*x))));
+            events.push(abs_event(AbsoluteAxis::Y, geometry.axis_y(f64::from(*y))));
             events.push(syn_event());
             events.push(key_event(keys::button_key(*button), 1));
             events.push(syn_event());

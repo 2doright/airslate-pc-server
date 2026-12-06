@@ -147,6 +147,8 @@ fn abs_event(axis: AbsoluteAxis, value: i32) -> sys::input_event {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
 
     use crate::workspace::{
@@ -179,10 +181,11 @@ mod tests {
         is_contact: bool,
     ) -> PenInjectionCommand {
         PenInjectionCommand {
-            x: 0,
-            y: 0,
+            x: 0.0,
+            y: 0.0,
             tablet_x: 0,
             tablet_y: 0,
+            sampled_at: Instant::now(),
             kind,
             in_range,
             is_contact,
@@ -291,11 +294,18 @@ mod tests {
     #[test]
     fn coordinates_map_into_the_axis_range() {
         let geometry = geometry();
-        assert_eq!(geometry.axis_x(0), 0);
-        assert_eq!(geometry.axis_x(1919), 32_767);
-        assert_eq!(geometry.axis_x(1920), 32_767);
-        assert_eq!(geometry.axis_x(-100), 0);
-        assert_eq!(geometry.axis_y(960), 960 * 32_767 / 1_079);
+        assert_eq!(geometry.axis_x(0.0), 0);
+        assert_eq!(geometry.axis_x(1919.0), 32_767);
+        assert_eq!(geometry.axis_x(1920.0), 32_767);
+        assert_eq!(geometry.axis_x(-100.0), 0);
+        assert_eq!(geometry.axis_y(960.0), 960 * 32_767 / 1_079);
+    }
+
+    #[test]
+    fn positions_between_pixels_keep_their_fraction() {
+        let geometry = geometry();
+        assert!(geometry.axis_x(959.5) > geometry.axis_x(959.0));
+        assert!(geometry.axis_x(959.5) < geometry.axis_x(960.0));
     }
 
     #[test]
@@ -318,8 +328,8 @@ mod tests {
                 active_workspace: Some(ActiveWorkspace { monitor }),
             }))
             .expect("geometry");
-        assert_eq!(geometry.axis_x(0), 0);
-        assert_eq!(geometry.axis_x(1), 32_767);
+        assert_eq!(geometry.axis_x(0.0), 0);
+        assert_eq!(geometry.axis_x(1.0), 32_767);
     }
 
     #[test]

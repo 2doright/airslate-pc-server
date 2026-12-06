@@ -114,7 +114,8 @@ fn build_inputs(
 ) -> (Vec<INPUT>, bool) {
     match command.kind {
         PenInjectionCommandKind::Down => {
-            let (dx, dy) = backend.absolute_coords(command.x, command.y);
+            let (x, y) = super::desktop_pixel(command);
+            let (dx, dy) = backend.absolute_coords(x, y);
             let mut inputs = vec![absolute_move_input(dx, dy)];
             if !pressed {
                 inputs.push(left_down_input());
@@ -122,7 +123,8 @@ fn build_inputs(
             (inputs, true)
         }
         PenInjectionCommandKind::Up => {
-            let (dx, dy) = backend.absolute_coords(command.x, command.y);
+            let (x, y) = super::desktop_pixel(command);
+            let (dx, dy) = backend.absolute_coords(x, y);
             let mut inputs = vec![absolute_move_input(dx, dy)];
             if pressed {
                 inputs.push(left_up_input());
@@ -130,7 +132,8 @@ fn build_inputs(
             (inputs, false)
         }
         PenInjectionCommandKind::Update => {
-            let (dx, dy) = backend.absolute_coords(command.x, command.y);
+            let (x, y) = super::desktop_pixel(command);
+            let (dx, dy) = backend.absolute_coords(x, y);
             let mut inputs = vec![absolute_move_input(dx, dy)];
             if command.is_contact && !pressed {
                 inputs.push(left_down_input());
@@ -175,6 +178,7 @@ mod tests {
         Arc,
         atomic::{AtomicBool, Ordering},
     };
+    use std::time::Instant;
 
     use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT_MOUSE, MOUSE_EVENT_FLAGS};
 
@@ -253,10 +257,11 @@ mod tests {
         is_contact: bool,
     ) -> PenInjectionCommand {
         PenInjectionCommand {
-            x,
-            y,
+            x: f64::from(x),
+            y: f64::from(y),
             tablet_x: 16_000,
             tablet_y: 10_000,
+            sampled_at: Instant::now(),
             kind,
             in_range: !matches!(kind, PenInjectionCommandKind::Cancel),
             is_contact,

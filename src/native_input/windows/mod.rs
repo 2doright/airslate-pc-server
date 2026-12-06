@@ -1,4 +1,7 @@
-use std::sync::{Arc, Mutex, PoisonError};
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::Instant,
+};
 
 use crate::{
     app::state::SharedInputProcessingSettings,
@@ -22,6 +25,13 @@ pub(super) fn create_pen_injector(
 
 pub(super) fn create_shortcut_executor(_workspace: &WorkspaceService) -> Arc<dyn ShortcutExecutor> {
     Arc::new(shortcut::WindowsShortcutExecutor::new())
+}
+
+/// The desktop pixel containing the command's position: synthetic pen and mouse input on
+/// Windows address whole pixels only.
+fn desktop_pixel(command: &PenInjectionCommand) -> (i32, i32) {
+    // Desktop coordinates are bounded by the virtual screen, far inside the i32 range.
+    (command.x.round() as i32, command.y.round() as i32)
 }
 
 trait MousePointerBackend: PenInjector {
@@ -57,10 +67,10 @@ impl PointerBackendFactory for Win32PointerBackendFactory {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct ActivePenContext {
-    x: i32,
-    y: i32,
+    x: f64,
+    y: f64,
     tablet_x: u16,
     tablet_y: u16,
 }
@@ -72,6 +82,7 @@ impl ActivePenContext {
             y: self.y,
             tablet_x: self.tablet_x,
             tablet_y: self.tablet_y,
+            sampled_at: Instant::now(),
             kind: PenInjectionCommandKind::Cancel,
             in_range: false,
             is_contact: false,
@@ -256,7 +267,8 @@ mod tests {
 
     impl PenInjector for FakePen {
         fn inject(&self, command: PenInjectionCommand) -> Result<(), AppError> {
-            let event = TraceEvent::PenInject(self.id, command.kind, command.x, command.y);
+            let (x, y) = desktop_pixel(&command);
+            let event = TraceEvent::PenInject(self.id, command.kind, x, y);
             self.events
                 .lock()
                 .expect("events lock should succeed")
@@ -281,7 +293,8 @@ mod tests {
 
     impl PenInjector for FakeMouse {
         fn inject(&self, command: PenInjectionCommand) -> Result<(), AppError> {
-            let event = TraceEvent::MouseInject(self.id, command.kind, command.x, command.y);
+            let (x, y) = desktop_pixel(&command);
+            let event = TraceEvent::MouseInject(self.id, command.kind, x, y);
             self.events
                 .lock()
                 .expect("events lock should succeed")
@@ -343,10 +356,11 @@ mod tests {
         is_contact: bool,
     ) -> PenInjectionCommand {
         PenInjectionCommand {
-            x,
-            y,
+            x: f64::from(x),
+            y: f64::from(y),
             tablet_x: 16_000,
             tablet_y: 10_000,
+            sampled_at: Instant::now(),
             kind,
             in_range,
             is_contact,
