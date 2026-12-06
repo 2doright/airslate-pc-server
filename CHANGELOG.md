@@ -3,6 +3,8 @@
 ## Unreleased
 
 - bring back the USB icon on the wired connection tile in place of the generic plug
+- give the tray its own icon whose tile reaches the edges and whose "A" fills about 86% of it,
+  instead of the app icon with its margins, so it no longer looks small next to other tray icons
 
 ## 2.0.1 - 2026-12-06
 

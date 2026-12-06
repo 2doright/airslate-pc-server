@@ -196,7 +196,10 @@ fn create_tray(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItemBuilder::with_id(TRAY_QUIT_ID, "退出程序").build(app)?;
     let menu = MenuBuilder::new(app).items(&[&open, &quit]).build()?;
 
-    let mut builder = TrayIconBuilder::with_id("main-tray")
+    // The tray has its own artwork: the app icon's margins leave the glyph too small next to
+    // other tray icons.
+    let builder = TrayIconBuilder::with_id("main-tray")
+        .icon(tauri::include_image!("assets/icons/tray.png"))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -218,10 +221,6 @@ fn create_tray(app: &AppHandle) -> tauri::Result<()> {
                 request_main_window(tray.app_handle());
             }
         });
-
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
 
     builder.build(app)?;
     Ok(())
