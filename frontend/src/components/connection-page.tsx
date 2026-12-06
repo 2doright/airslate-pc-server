@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, CircleHelp, Copy, Monitor, Plug, RefreshCw, TriangleAlert, Wifi } from 'lucide-react';
+import { Check, CircleHelp, Copy, Monitor, RefreshCw, TriangleAlert, Usb, Wifi } from 'lucide-react';
 import type { AppBootstrapDto, UsbStatusEvent } from '../lib/tauri';
 import { setSelectedMonitor } from '../lib/tauri';
 import { cn } from '../lib/cn';
@@ -149,7 +149,7 @@ function WiredCard(props: {
   return (
     <Card className="tile">
       <header className="tile__header">
-        <span className="tile__label"><Plug aria-hidden="true" />有线连接</span>
+        <span className="tile__label"><Usb aria-hidden="true" />有线连接</span>
         <div className="tile__actions">
           {props.enabled ? (
             <IconButton label="重新连接" onClick={props.onRetry} disabled={props.busy || !props.status.retryable}>

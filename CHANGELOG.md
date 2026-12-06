@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Unreleased
+
+- bring back the USB icon on the wired connection tile in place of the generic plug
+
 ## 2.0.1 - 2026-12-06
 
 - redesign the app icon on a pure white squircle with a bold faceted obsidian stylus-nib "A" and a sweeping cobalt pressure stroke for stronger presence across all sizes
