@@ -390,7 +390,9 @@ function SidebarStatus(props: {
           onClick={props.onDisconnect}
           disabled={props.disconnectDisabled}
         >
-          <Unplug className="sidebar-status__action-icon" aria-hidden="true" />
+          <span className="sidebar-status__stop" aria-hidden="true">
+            <Unplug />
+          </span>
         </button>
       ) : null}
     </div>
