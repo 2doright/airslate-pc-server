@@ -6,7 +6,8 @@
 - keep the collapsed sidebar as an icon rail by default; hover expansion is now opt-in in Settings
 - disconnect from the collapsed sidebar: pointing at the connected status dot turns it into an
   unplug button
-- replace the stop icon next to the connection status with a red unplug icon button
+- replace the stop icon next to the connection status with the bare red unplug glyph from 1.x;
+  in the collapsed sidebar it replaces the status dot only while pointed at
 - keep pen positions between screen pixels on macOS and Linux instead of rounding every sample
   to a whole pixel, so slow diagonal and curved strokes no longer wobble; Windows synthetic pen
   input only accepts whole pixels
