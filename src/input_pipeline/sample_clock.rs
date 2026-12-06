@@ -19,6 +19,7 @@ const LATENCY_FLOOR_WINDOW: Duration = Duration::from_secs(2);
 pub(super) struct SampleClock {
     origin_tablet_ms: u64,
     origin_arrival: Instant,
+    last_tablet_ms: u64,
     /// Lags inside the window, increasing from front to back, so the front is the floor.
     floor_candidates: VecDeque<LagObservation>,
 }
@@ -35,16 +36,23 @@ impl SampleClock {
         Self {
             origin_tablet_ms: tablet_ms,
             origin_arrival: arrival,
+            last_tablet_ms: tablet_ms,
             floor_candidates: VecDeque::new(),
         }
     }
 
     /// PC time at which the tablet took the sample stamped `tablet_ms`, which reached the PC at
-    /// `arrival`. Arrivals must be passed in receive order.
+    /// `arrival`. Samples must be passed in sequence order, arrivals in receive order.
     pub(super) fn sampled_at(&mut self, tablet_ms: u64, arrival: Instant) -> Instant {
-        let tablet_nanos =
-            (i128::from(tablet_ms) - i128::from(self.origin_tablet_ms)) * NANOS_PER_MILLI;
-        let arrival_nanos = signed_nanos_between(self.origin_arrival, arrival);
+        if tablet_ms < self.last_tablet_ms {
+            // The tablet clock restarted: samples before and after it share no time base.
+            *self = Self::new(tablet_ms, arrival);
+        }
+        self.last_tablet_ms = tablet_ms;
+
+        let tablet_nanos = i128::from(tablet_ms - self.origin_tablet_ms) * NANOS_PER_MILLI;
+        let arrival_nanos = i128::try_from(arrival.duration_since(self.origin_arrival).as_nanos())
+            .expect("elapsed nanoseconds fit in i128");
         let lag_nanos = arrival_nanos - tablet_nanos;
 
         while self
@@ -67,30 +75,15 @@ impl SampleClock {
             .front()
             .expect("the current arrival is always a floor candidate")
             .lag_nanos;
-        offset_instant(self.origin_arrival, tablet_nanos + floor)
+        // The floor is the lag of a sample no later than this one on a monotonic tablet clock,
+        // so the mapped time lies between that sample's arrival and this sample's arrival.
+        let since_origin = u64::try_from(tablet_nanos + floor)
+            .expect("a sample maps between the clock origin and its own arrival");
+        self.origin_arrival + Duration::from_nanos(since_origin)
     }
 }
 
 const NANOS_PER_MILLI: i128 = 1_000_000;
-
-fn signed_nanos_between(origin: Instant, instant: Instant) -> i128 {
-    match instant.checked_duration_since(origin) {
-        Some(after) => i128::try_from(after.as_nanos()).expect("elapsed nanoseconds fit in i128"),
-        None => -i128::try_from(origin.duration_since(instant).as_nanos())
-            .expect("elapsed nanoseconds fit in i128"),
-    }
-}
-
-fn offset_instant(origin: Instant, nanos: i128) -> Instant {
-    let magnitude = Duration::from_nanos(
-        u64::try_from(nanos.unsigned_abs()).expect("sample offset fits in u64 nanoseconds"),
-    );
-    if nanos >= 0 {
-        origin + magnitude
-    } else {
-        origin - magnitude
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -153,5 +146,25 @@ mod tests {
         let tablet_ms = u64::try_from((LATENCY_FLOOR_WINDOW + ms(92)).as_millis())
             .expect("window fits in u64 milliseconds");
         assert_eq!(clock.sampled_at(tablet_ms, late), late);
+    }
+
+    #[test]
+    fn a_restarted_tablet_clock_starts_a_new_mapping() {
+        let start = Instant::now();
+        let mut clock = SampleClock::new(90_000, start);
+
+        assert_eq!(clock.sampled_at(90_000, start), start);
+        assert_eq!(clock.sampled_at(12, start + ms(40)), start + ms(40));
+        assert_eq!(clock.sampled_at(16, start + ms(50)), start + ms(44));
+    }
+
+    #[test]
+    fn a_forward_clock_jump_maps_to_its_arrival() {
+        let start = Instant::now();
+        let mut clock = SampleClock::new(0, start);
+
+        assert_eq!(clock.sampled_at(0, start), start);
+        assert_eq!(clock.sampled_at(u64::MAX, start + ms(8)), start + ms(8));
+        assert_eq!(clock.sampled_at(u64::MAX, start + ms(9)), start + ms(8));
     }
 }

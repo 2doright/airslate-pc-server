@@ -1,7 +1,7 @@
 use std::{
     ffi::c_void,
     sync::atomic::{AtomicU32, AtomicU64, Ordering},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use windows::Win32::{
@@ -78,7 +78,7 @@ impl PenInjector for WindowsPenInjector {
             .wrapping_add(1);
 
         let timestamp = next_timestamp(
-            self.clock.count_at(command.sampled_at)?,
+            self.clock.count_at(command.sampled_at),
             self.last_timestamp.load(Ordering::Relaxed),
             self.clock.window_ticks,
         );
@@ -92,10 +92,15 @@ impl PenInjector for WindowsPenInjector {
 }
 
 /// Converts monotonic `Instant`s into `QueryPerformanceCounter` ticks.
+///
+/// `Instant` reads the same performance counter on Windows, so one calibration taken at creation
+/// holds for the lifetime of the process.
 struct PerformanceClock {
     ticks_per_second: u64,
     /// Ticks in one injection timestamp window.
     window_ticks: u64,
+    origin_count: u64,
+    origin: Instant,
 }
 
 impl PerformanceClock {
@@ -103,25 +108,35 @@ impl PerformanceClock {
         let mut frequency = 0_i64;
         // SAFETY: `frequency` is a valid, writable i64 for the duration of the call.
         unsafe { QueryPerformanceFrequency(&mut frequency) }?;
+        let mut count = 0_i64;
+        // SAFETY: `count` is a valid, writable i64 for the duration of the call.
+        unsafe { QueryPerformanceCounter(&mut count) }?;
+        let origin = Instant::now();
         let ticks_per_second =
             u64::try_from(frequency).expect("the performance counter frequency is positive");
         Ok(Self {
             ticks_per_second,
             window_ticks: ticks_per_second.div_ceil(TIMESTAMP_WINDOWS_PER_SECOND),
+            origin_count: u64::try_from(count).expect("the performance counter is positive"),
+            origin,
         })
     }
 
-    /// Performance counter value at `instant`, which lies in the past.
-    fn count_at(&self, instant: Instant) -> Result<u64, AppError> {
-        let mut now = 0_i64;
-        // SAFETY: `now` is a valid, writable i64 for the duration of the call.
-        unsafe { QueryPerformanceCounter(&mut now) }?;
-        let age = Instant::now().saturating_duration_since(instant);
-        let age_ticks = age.as_nanos() * u128::from(self.ticks_per_second) / 1_000_000_000;
-        let now = u64::try_from(now).expect("the performance counter is positive");
-        Ok(now.saturating_sub(u64::try_from(age_ticks).expect("sample age fits in u64 ticks")))
+    /// Performance counter value at `instant`.
+    fn count_at(&self, instant: Instant) -> u64 {
+        match instant.checked_duration_since(self.origin) {
+            Some(after) => self.origin_count + self.ticks(after),
+            None => self.origin_count - self.ticks(self.origin.duration_since(instant)),
+        }
+    }
+
+    fn ticks(&self, duration: Duration) -> u64 {
+        let ticks = duration.as_nanos() * u128::from(self.ticks_per_second) / NANOS_PER_SECOND;
+        u64::try_from(ticks).expect("a process-lifetime duration fits in u64 counter ticks")
     }
 }
+
+const NANOS_PER_SECOND: u128 = 1_000_000_000;
 
 /// The frame's sample time, moved just past the previous frame's timestamp window when samples
 /// were taken closer together than Windows can stamp them.

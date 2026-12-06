@@ -14,9 +14,12 @@
   the lowest observed transport latency, so samples that Wi-Fi or USB deliver in bursts keep the
   spacing they were drawn with for apps that use input timing
 - drop stylus frames overtaken in transit by a newer frame of the same session instead of drawing
-  them as a backward jump in the stroke
-- run smart pen-down correction on tablet coordinates and tablet sample times, and map the
-  corrected position to the screen once
+  them as a backward jump in the stroke; latency-reducing queue compaction never lets such a frame
+  replace the newer one
+- touch down or lift the pen whenever a frame's contact state changes, so a lost or overtaken
+  Down or Up frame no longer leaves the pen stuck on or off the screen
+- run smart pen-down correction on tablet coordinates and the tablet's own clock, and map the
+  corrected position to the screen once, on the monitor selected when the frame arrived
 
 ## 2.0.0 - 2026-12-05
 

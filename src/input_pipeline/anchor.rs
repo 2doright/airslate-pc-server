@@ -1,7 +1,7 @@
 use std::{
     collections::VecDeque,
     ops::RangeInclusive,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use tracing::info;
@@ -43,12 +43,14 @@ impl TabletPoint {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct HoverObservation {
-    sampled_at: Instant,
+    /// Tablet clock time at which the position was sampled.
+    sampled_at: Duration,
     point: TabletPoint,
 }
 
-/// Hover positions in sample order. Each position stays on screen until the next one is
-/// sampled, so a stationary pen that stops reporting keeps dwelling at its last position.
+/// Hover positions in sample order, timed on the tablet clock. Each position stays on screen
+/// until the next one is sampled, so a stationary pen that stops reporting keeps dwelling at its
+/// last position.
 #[derive(Debug, Default)]
 struct HoverTrail {
     observations: VecDeque<HoverObservation>,
@@ -107,12 +109,12 @@ impl Landing {
 }
 
 impl HoverTrail {
-    fn observe(&mut self, sampled_at: Instant, point: TabletPoint) {
+    fn observe(&mut self, sampled_at: Duration, point: TabletPoint) {
         self.observations
             .push_back(HoverObservation { sampled_at, point });
 
         while self.observations.get(1).is_some_and(|next| {
-            sampled_at.saturating_duration_since(next.sampled_at) >= AIM_HISTORY
+            sampled_at.saturating_sub(next.sampled_at) >= AIM_HISTORY
         }) {
             self.observations.pop_front();
         }
@@ -122,7 +124,7 @@ impl HoverTrail {
         self.observations.clear();
     }
 
-    fn landing(&self, down_at: Instant, contact: TabletPoint) -> Landing {
+    fn landing(&self, down_at: Duration, contact: TabletPoint) -> Landing {
         let Some(aim) = self.latest_dwell(down_at) else {
             return Landing::Unaimed;
         };
@@ -137,16 +139,16 @@ impl HoverTrail {
     /// The most recent hold of at least `AIM_DWELL_MIN` inside the dwell box that ended no more
     /// than `AIM_DESCENT_MAX` before Down. Hover that leaves the box during the descent ends the
     /// dwell instead of disqualifying it.
-    fn latest_dwell(&self, down_at: Instant) -> Option<AimDwell> {
+    fn latest_dwell(&self, down_at: Duration) -> Option<AimDwell> {
         for end in (0..self.observations.len()).rev() {
             let dwell_end = self.shown_until(end, down_at);
-            let descent = down_at.saturating_duration_since(dwell_end);
+            let descent = down_at.saturating_sub(dwell_end);
             if descent > AIM_DESCENT_MAX {
                 return None;
             }
 
             let start = self.dwell_start(end);
-            let dwell = dwell_end.saturating_duration_since(self.observations[start].sampled_at);
+            let dwell = dwell_end.saturating_sub(self.observations[start].sampled_at);
             if dwell >= AIM_DWELL_MIN {
                 return Some(AimDwell {
                     anchor: self.median_position(start..=end, down_at),
@@ -159,7 +161,7 @@ impl HoverTrail {
         None
     }
 
-    fn shown_until(&self, index: usize, down_at: Instant) -> Instant {
+    fn shown_until(&self, index: usize, down_at: Duration) -> Duration {
         self.observations
             .get(index + 1)
             .map_or(down_at, |next| next.sampled_at)
@@ -182,13 +184,13 @@ impl HoverTrail {
 
     /// Time-weighted median of the dwell, so descent hover that still fits in the dwell box
     /// cannot pull the anchor away from where the cursor was held.
-    fn median_position(&self, dwell: RangeInclusive<usize>, down_at: Instant) -> TabletPoint {
+    fn median_position(&self, dwell: RangeInclusive<usize>, down_at: Duration) -> TabletPoint {
         let held: Vec<(TabletPoint, Duration)> = dwell
             .map(|index| {
                 let observation = self.observations[index];
                 let shown_for = self
                     .shown_until(index, down_at)
-                    .saturating_duration_since(observation.sampled_at);
+                    .saturating_sub(observation.sampled_at);
                 (observation.point, shown_for)
             })
             .collect();
@@ -285,14 +287,11 @@ pub(super) struct PreciseAnchorCorrector {
 }
 
 impl PreciseAnchorCorrector {
-    /// Tablet position at which the sample is drawn.
-    pub(super) fn process(
-        &mut self,
-        frame: &StylusFrame,
-        sampled_at: Instant,
-        enabled: bool,
-    ) -> TabletPoint {
+    /// Tablet position at which the sample is drawn. Dwell and descent are measured on the
+    /// tablet clock, which transport delays cannot stretch.
+    pub(super) fn process(&mut self, frame: &StylusFrame, enabled: bool) -> TabletPoint {
         let point = TabletPoint::of(frame);
+        let sampled_at = Duration::from_millis(frame.timestamp);
         if !enabled {
             self.reset();
             return point;
@@ -373,23 +372,21 @@ mod tests {
     /// Sends one sample and returns where it is drawn.
     fn send_at(
         corrector: &mut PreciseAnchorCorrector,
-        timeline_start: Instant,
+        timeline_start: u64,
         elapsed_ms: u64,
         event_type: StylusEventType,
         state: (bool, bool),
         tablet: (u16, u16),
     ) -> (u16, u16) {
-        let drawn = corrector.process(
-            &frame(event_type, state, tablet),
-            timeline_start + Duration::from_millis(elapsed_ms),
-            true,
-        );
+        let mut frame = frame(event_type, state, tablet);
+        frame.timestamp = timeline_start + elapsed_ms;
+        let drawn = corrector.process(&frame, true);
         (drawn.x, drawn.y)
     }
 
     fn hover_at(
         corrector: &mut PreciseAnchorCorrector,
-        timeline_start: Instant,
+        timeline_start: u64,
         elapsed_ms: u64,
         tablet: (u16, u16),
     ) {
@@ -406,7 +403,7 @@ mod tests {
 
     fn down_at(
         corrector: &mut PreciseAnchorCorrector,
-        timeline_start: Instant,
+        timeline_start: u64,
         elapsed_ms: u64,
         tablet: (u16, u16),
     ) -> (u16, u16) {
@@ -420,7 +417,7 @@ mod tests {
         )
     }
 
-    fn dwell_at_aim(corrector: &mut PreciseAnchorCorrector, timeline_start: Instant) {
+    fn dwell_at_aim(corrector: &mut PreciseAnchorCorrector, timeline_start: u64) {
         for elapsed_ms in (0..=200).step_by(10) {
             hover_at(corrector, timeline_start, elapsed_ms, (10_000, 8_000));
         }
@@ -429,7 +426,7 @@ mod tests {
     #[test]
     fn aimed_landing_translates_the_complete_contact_stroke() {
         let mut corrector = PreciseAnchorCorrector::default();
-        let timeline_start = Instant::now();
+        let timeline_start = 90_000;
         dwell_at_aim(&mut corrector, timeline_start);
 
         let down = down_at(&mut corrector, timeline_start, 210, (10_300, 8_200));
@@ -461,7 +458,7 @@ mod tests {
     #[test]
     fn hover_drift_while_lowering_the_pen_does_not_move_the_aim() {
         let mut corrector = PreciseAnchorCorrector::default();
-        let timeline_start = Instant::now();
+        let timeline_start = 90_000;
         dwell_at_aim(&mut corrector, timeline_start);
         for (elapsed_ms, tablet) in [
             (210, (10_031, 8_019)),
@@ -483,7 +480,7 @@ mod tests {
     #[test]
     fn stationary_pen_dwells_without_new_hover_reports() {
         let mut corrector = PreciseAnchorCorrector::default();
-        let timeline_start = Instant::now();
+        let timeline_start = 90_000;
         hover_at(&mut corrector, timeline_start, 0, (10_000, 8_000));
 
         let down = down_at(&mut corrector, timeline_start, 160, (10_100, 8_050));
@@ -493,7 +490,7 @@ mod tests {
     #[test]
     fn landing_from_moving_hover_is_not_corrected() {
         let mut corrector = PreciseAnchorCorrector::default();
-        let timeline_start = Instant::now();
+        let timeline_start = 90_000;
         for step in 0..=30_u16 {
             hover_at(
                 &mut corrector,
@@ -510,7 +507,7 @@ mod tests {
     #[test]
     fn brief_hover_pause_is_not_an_aim() {
         let mut corrector = PreciseAnchorCorrector::default();
-        let timeline_start = Instant::now();
+        let timeline_start = 90_000;
         for step in 0..=10_u16 {
             hover_at(
                 &mut corrector,
@@ -527,7 +524,7 @@ mod tests {
     #[test]
     fn aim_that_ended_before_the_descent_window_is_ignored() {
         let mut corrector = PreciseAnchorCorrector::default();
-        let timeline_start = Instant::now();
+        let timeline_start = 90_000;
         dwell_at_aim(&mut corrector, timeline_start);
         for (index, elapsed_ms) in (210..=420).step_by(10).enumerate() {
             let x = if index % 2 == 0 { 10_300 } else { 9_700 };
@@ -541,7 +538,7 @@ mod tests {
     #[test]
     fn landing_far_from_the_aim_is_not_corrected() {
         let mut corrector = PreciseAnchorCorrector::default();
-        let timeline_start = Instant::now();
+        let timeline_start = 90_000;
         dwell_at_aim(&mut corrector, timeline_start);
 
         let down = down_at(&mut corrector, timeline_start, 210, (10_600, 8_000));
@@ -551,7 +548,7 @@ mod tests {
     #[test]
     fn leaving_hover_range_discards_the_aim() {
         let mut corrector = PreciseAnchorCorrector::default();
-        let timeline_start = Instant::now();
+        let timeline_start = 90_000;
         dwell_at_aim(&mut corrector, timeline_start);
         send_at(
             &mut corrector,
@@ -569,7 +566,7 @@ mod tests {
     #[test]
     fn long_dwell_keeps_a_bounded_hover_history() {
         let mut corrector = PreciseAnchorCorrector::default();
-        let timeline_start = Instant::now();
+        let timeline_start = 90_000;
         for elapsed_ms in (0..=2_000).step_by(10) {
             hover_at(&mut corrector, timeline_start, elapsed_ms, (10_000, 8_000));
         }
@@ -582,12 +579,11 @@ mod tests {
     #[test]
     fn disabled_correction_draws_every_sample_where_it_was_sampled() {
         let mut corrector = PreciseAnchorCorrector::default();
-        let timeline_start = Instant::now();
+        let timeline_start = 90_000;
         dwell_at_aim(&mut corrector, timeline_start);
 
         let drawn = corrector.process(
             &frame(StylusEventType::Down, (true, true), (10_300, 8_200)),
-            timeline_start + Duration::from_millis(210),
             false,
         );
         assert_eq!((drawn.x, drawn.y), (10_300, 8_200));
@@ -595,7 +591,7 @@ mod tests {
 
     #[test]
     fn dwell_anchor_is_the_time_weighted_median() {
-        let timeline_start = Instant::now();
+        let timeline_start = Duration::from_secs(90);
         let point = |x: u16| TabletPoint { x, y: 8_000 };
         let mut trail = HoverTrail::default();
         for (elapsed_ms, x) in [(0, 1_000), (100, 1_000), (160, 1_100), (170, 1_150)] {

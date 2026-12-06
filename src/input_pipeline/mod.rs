@@ -140,6 +140,8 @@ enum StylusWorkerEvent {
 
 struct StylusSample {
     frame: StylusFrame,
+    /// The target monitor when the frame arrived; queued frames stay on it.
+    monitor: MonitorInfo,
     queued_at: Option<Instant>,
     accepted_at: Instant,
     preempt_previous: bool,
@@ -463,13 +465,11 @@ impl StylusInputPipeline {
         let shortcut_queue = Arc::new(RealtimeQueue::new());
         let metrics = Arc::new(InputPipelineMetrics::new());
 
-        let stylus_workspace = workspace.clone();
         let stylus_worker_queue = stylus_queue.clone();
         let stylus_worker_metrics = metrics.clone();
         let stylus_input_processing_settings = input_processing_settings.clone();
         let stylus_worker = thread::spawn(move || {
             StylusWorker::new(
-                stylus_workspace,
                 injector,
                 pressure_settings,
                 stylus_worker_metrics,
@@ -577,6 +577,9 @@ fn compact_stylus_queue(
             if queued == session_id && matches!(queued_sample.frame.event_type, StylusEventType::Down | StylusEventType::Up | StylusEventType::Cancel)
         )).map_or(0, |boundary| boundary + 1);
         for index in (stroke_start..events.len()).rev() {
+            if !supersedes(sample, &events[index]) {
+                continue;
+            }
             if matches!(&events[index],
                 StylusWorkerEvent::Stylus { session_id: queued, sample: queued_sample }
                 if queued == session_id && queued_sample.frame.event_type == StylusEventType::Move && queued_sample.frame.flags.is_contact()
@@ -606,6 +609,9 @@ fn compact_stylus_queue(
         if !is_consecutive_hover_move {
             break;
         }
+        if !supersedes(sample, &events[index]) {
+            continue;
+        }
 
         let should_remove = matches!(hover_policy, HoverMovePolicy::Latest)
             || hover_policy.interval_ms().is_some_and(|interval_ms| {
@@ -625,6 +631,16 @@ fn compact_stylus_queue(
             events.remove(index);
         }
     }
+}
+
+/// Whether `incoming` is newer in sequence than the queued stylus event, so it may take its
+/// place. A frame overtaken in transit never evicts the newer frame that overtook it.
+fn supersedes(incoming: &StylusSample, queued: &StylusWorkerEvent) -> bool {
+    matches!(
+        queued,
+        StylusWorkerEvent::Stylus { sample, .. }
+            if sequence_delta(sample.frame.seq, incoming.frame.seq) > 0
+    )
 }
 
 fn can_coalesce_shortcut(queued: &ShortcutWorkerEvent, incoming: &ShortcutWorkerEvent) -> bool {
@@ -664,9 +680,9 @@ impl IncomingEventSink for StylusInputPipeline {
                     .load(Ordering::Acquire)
                     && frame.event_type == StylusEventType::Down;
 
-                if !frame.flags.is_contact() || has_pulse {
-                    match self.current_monitor() {
-                        Ok(monitor) => {
+                match self.current_monitor() {
+                    Ok(monitor) => {
+                        if !frame.flags.is_contact() || has_pulse {
                             let (x, y) = map_position(&monitor, TabletPoint::of(&frame));
                             self.send_shortcut(ShortcutWorkerEvent::PointerContextUpdated {
                                 session_id: shortcut_session_id.clone(),
@@ -678,21 +694,22 @@ impl IncomingEventSink for StylusInputPipeline {
                                 is_contact: frame.flags.is_contact(),
                             });
                         }
-                        Err(error) => {
-                            warn!(session_id = %shortcut_session_id, error = %error, "failed to resolve active workspace for shortcut pointer context");
-                        }
+
+                        self.send_stylus(StylusWorkerEvent::Stylus {
+                            session_id,
+                            sample: StylusSample {
+                                frame,
+                                monitor,
+                                queued_at,
+                                accepted_at,
+                                preempt_previous,
+                            },
+                        });
+                    }
+                    Err(error) => {
+                        warn!(session_id = %shortcut_session_id, seq, error = %error, "failed to resolve active workspace for stylus frame");
                     }
                 }
-
-                self.send_stylus(StylusWorkerEvent::Stylus {
-                    session_id,
-                    sample: StylusSample {
-                        frame,
-                        queued_at,
-                        accepted_at,
-                        preempt_previous,
-                    },
-                });
 
                 if has_pulse {
                     self.send_shortcut(ShortcutWorkerEvent::StylusFlags {
@@ -747,7 +764,6 @@ impl Drop for StylusInputPipeline {
 }
 
 struct StylusWorker {
-    workspace: WorkspaceService,
     injector: Arc<dyn PenInjector>,
     pressure_settings: SharedPressureSettings,
     metrics: Arc<InputPipelineMetrics>,
@@ -760,14 +776,12 @@ struct StylusWorker {
 
 impl StylusWorker {
     fn new(
-        workspace: WorkspaceService,
         injector: Arc<dyn PenInjector>,
         pressure_settings: SharedPressureSettings,
         metrics: Arc<InputPipelineMetrics>,
         input_processing_settings: SharedInputProcessingSettings,
     ) -> Self {
         Self {
-            workspace,
             injector,
             pressure_settings,
             metrics,
@@ -819,13 +833,10 @@ impl StylusWorker {
             self.cancel_active_contact(&session_id);
         }
 
-        let monitor = match self.workspace.current_workspace() {
-            Ok(workspace) => workspace.monitor,
-            Err(error) => {
-                warn!(session_id = %session_id, error = %error, "failed to resolve active workspace for stylus frame");
-                return;
-            }
-        };
+        let was_in_contact = self
+            .state
+            .as_ref()
+            .is_some_and(|active| active.session_id == session_id && active.is_contact);
         if self
             .state
             .as_ref()
@@ -837,15 +848,16 @@ impl StylusWorker {
             .input_processing_settings
             .precise_anchor_correction_enabled
             .load(Ordering::Acquire);
-        let drawn =
-            self.precise_anchor_corrector
-                .process(&sample.frame, sampled_at, correction_enabled);
+        let drawn = self
+            .precise_anchor_corrector
+            .process(&sample.frame, correction_enabled);
         let pressure = self
             .pressure_settings
             .read()
             .map(|settings| settings.map_pressure(sample.frame.pressure))
             .unwrap_or_else(|_| default_pressure(sample.frame.pressure));
-        let command = pen_command(&monitor, &sample.frame, drawn, pressure, sampled_at);
+        let mut command = pen_command(&sample.monitor, &sample.frame, drawn, pressure, sampled_at);
+        command.kind = contact_transition(command.kind, was_in_contact, command.is_contact);
         self.record_command_state(&session_id, &command);
 
         let injection_started = self.metrics.injection_started();
@@ -1100,6 +1112,25 @@ fn map_position(monitor: &MonitorInfo, point: TabletPoint) -> (f64, f64) {
     )
 }
 
+/// Each frame reports whether the pen touches the screen. When that differs from the drawn state,
+/// the frame carries the touch or lift itself, even if the Down or Up frame that announced it was
+/// lost or overtaken in transit.
+fn contact_transition(
+    kind: PenInjectionCommandKind,
+    was_in_contact: bool,
+    is_contact: bool,
+) -> PenInjectionCommandKind {
+    match kind {
+        PenInjectionCommandKind::Update if is_contact && !was_in_contact => {
+            PenInjectionCommandKind::Down
+        }
+        PenInjectionCommandKind::Update if !is_contact && was_in_contact => {
+            PenInjectionCommandKind::Up
+        }
+        kind => kind,
+    }
+}
+
 fn map_command_kind(event_type: StylusEventType) -> PenInjectionCommandKind {
     match event_type {
         StylusEventType::Down => PenInjectionCommandKind::Down,
@@ -1331,6 +1362,10 @@ mod tests {
             session_id: "session-a".to_string(),
             sample: StylusSample {
                 frame,
+                monitor: test_workspace()
+                    .current_workspace()
+                    .expect("workspace should exist")
+                    .monitor,
                 queued_at: None,
                 accepted_at: Instant::now(),
                 preempt_previous: false,
@@ -1375,6 +1410,25 @@ mod tests {
         assert_eq!(events.len(), 4);
         assert!(events.iter().any(|event| matches!(event, StylusWorkerEvent::Stylus { sample, .. } if sample.frame.seq == 2)));
         assert!(!events.iter().any(|event| matches!(event, StylusWorkerEvent::Stylus { sample, .. } if sample.frame.seq == 5)));
+    }
+
+    #[test]
+    fn latest_priority_never_evicts_a_newer_queued_move() {
+        let mut events = VecDeque::from([
+            stylus_worker_event(1, StylusEventType::Down),
+            contact_move(3, 3, 0.5),
+        ]);
+        let overtaken = contact_move(2, 2, 0.5);
+        compact_stylus_queue(
+            &mut events,
+            &overtaken,
+            true,
+            0,
+            HoverMovePolicy::PreserveAll,
+            false,
+        );
+
+        assert_eq!(events.len(), 2);
     }
 
     #[test]
@@ -1820,6 +1874,44 @@ mod tests {
                 (PenInjectionCommandKind::Up, 1_200),
             ]
         );
+    }
+
+    #[test]
+    fn hover_that_overtakes_the_lift_still_lifts_the_pen() {
+        let (pipeline, injector) = recording_pipeline();
+        let down = stylus_frame(StylusEventType::Down, 0b0000_0011, 1_000, 1_000);
+        let movement = stylus_frame(StylusEventType::Move, 0b0000_0011, 1_100, 1_000);
+        let up = stylus_frame(StylusEventType::Up, 0b0000_0001, 1_100, 1_000);
+        let hover = stylus_frame(StylusEventType::Move, 0b0000_0001, 1_150, 1_000);
+
+        for frame in [down, movement, hover, up] {
+            emit_stylus(&pipeline, frame);
+        }
+        drop(pipeline);
+
+        let commands = injector.commands.lock().expect("injector should lock");
+        let kinds: Vec<_> = commands.iter().map(|command| command.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                PenInjectionCommandKind::Down,
+                PenInjectionCommandKind::Update,
+                PenInjectionCommandKind::Up,
+            ]
+        );
+        assert!(!commands[2].is_contact);
+    }
+
+    #[test]
+    fn contact_changes_carry_their_own_touch_or_lift() {
+        use PenInjectionCommandKind::{Down, Up, Update};
+
+        assert_eq!(contact_transition(Update, false, true), Down);
+        assert_eq!(contact_transition(Update, true, false), Up);
+        assert_eq!(contact_transition(Update, true, true), Update);
+        assert_eq!(contact_transition(Update, false, false), Update);
+        assert_eq!(contact_transition(Up, true, false), Up);
+        assert_eq!(contact_transition(Down, false, true), Down);
     }
 
     #[test]
