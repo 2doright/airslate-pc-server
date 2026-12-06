@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 
 const PINNED_KEY = 'airslate.sidebar-pinned';
-const AUTO_EXPAND_KEY = 'airslate.sidebar-auto-expand';
+// Written only when the user flips the switch, so the default stays off until they choose otherwise.
+const AUTO_EXPAND_KEY = 'airslate.sidebar-hover-expand';
 
 export interface SidebarPreferences {
   /** The sidebar stays expanded and takes its place in the layout. */
@@ -14,15 +15,16 @@ export interface SidebarPreferences {
 
 export function useSidebarPreferences(): SidebarPreferences {
   const [pinned, setPinned] = useState(() => localStorage.getItem(PINNED_KEY) === 'true');
-  const [autoExpand, setAutoExpand] = useState(() => localStorage.getItem(AUTO_EXPAND_KEY) !== 'false');
+  const [autoExpand, setAutoExpandState] = useState(() => localStorage.getItem(AUTO_EXPAND_KEY) === 'true');
 
   useEffect(() => {
     localStorage.setItem(PINNED_KEY, String(pinned));
   }, [pinned]);
 
-  useEffect(() => {
-    localStorage.setItem(AUTO_EXPAND_KEY, String(autoExpand));
-  }, [autoExpand]);
+  const setAutoExpand = (enabled: boolean) => {
+    localStorage.setItem(AUTO_EXPAND_KEY, String(enabled));
+    setAutoExpandState(enabled);
+  };
 
   return { pinned, setPinned, autoExpand, setAutoExpand };
 }
