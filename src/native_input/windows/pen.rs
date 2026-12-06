@@ -108,16 +108,13 @@ impl PerformanceClock {
         let mut frequency = 0_i64;
         // SAFETY: `frequency` is a valid, writable i64 for the duration of the call.
         unsafe { QueryPerformanceFrequency(&mut frequency) }?;
-        let mut count = 0_i64;
-        // SAFETY: `count` is a valid, writable i64 for the duration of the call.
-        unsafe { QueryPerformanceCounter(&mut count) }?;
-        let origin = Instant::now();
+        let (origin_count, origin) = calibrate()?;
         let ticks_per_second =
             u64::try_from(frequency).expect("the performance counter frequency is positive");
         Ok(Self {
             ticks_per_second,
             window_ticks: ticks_per_second.div_ceil(TIMESTAMP_WINDOWS_PER_SECOND),
-            origin_count: u64::try_from(count).expect("the performance counter is positive"),
+            origin_count,
             origin,
         })
     }
@@ -137,6 +134,31 @@ impl PerformanceClock {
 }
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
+const CALIBRATION_ROUNDS: usize = 8;
+
+/// Pairs an `Instant` with the performance counter. The counter is read on both sides of the
+/// `Instant` and the tightest of a few brackets is kept, so a thread switch between the reads
+/// cannot skew the pairing.
+fn calibrate() -> Result<(u64, Instant), AppError> {
+    let mut tightest: Option<(u64, u64, Instant)> = None;
+    for _ in 0..CALIBRATION_ROUNDS {
+        let before = performance_count()?;
+        let instant = Instant::now();
+        let spread = performance_count()? - before;
+        if tightest.is_none_or(|(tightest_spread, ..)| spread < tightest_spread) {
+            tightest = Some((spread, before + spread / 2, instant));
+        }
+    }
+    let (_, count, instant) = tightest.expect("calibration reads at least one bracket");
+    Ok((count, instant))
+}
+
+fn performance_count() -> Result<u64, AppError> {
+    let mut count = 0_i64;
+    // SAFETY: `count` is a valid, writable i64 for the duration of the call.
+    unsafe { QueryPerformanceCounter(&mut count) }?;
+    Ok(u64::try_from(count).expect("the performance counter is positive"))
+}
 
 /// The frame's sample time, moved just past the previous frame's timestamp window when samples
 /// were taken closer together than Windows can stamp them.

@@ -124,6 +124,17 @@ impl HoverTrail {
         self.observations.clear();
     }
 
+    /// Forgets hover timed on a tablet clock that has since restarted.
+    fn follow_clock(&mut self, now: Duration) {
+        if self
+            .observations
+            .back()
+            .is_some_and(|last| last.sampled_at > now)
+        {
+            self.observations.clear();
+        }
+    }
+
     fn landing(&self, down_at: Duration, contact: TabletPoint) -> Landing {
         let Some(aim) = self.latest_dwell(down_at) else {
             return Landing::Unaimed;
@@ -296,6 +307,7 @@ impl PreciseAnchorCorrector {
             self.reset();
             return point;
         }
+        self.hover_trail.follow_clock(sampled_at);
 
         let in_range = frame.flags.in_range();
         let is_contact = frame.flags.is_contact();
@@ -573,6 +585,16 @@ mod tests {
         assert!(corrector.hover_trail.observations.len() <= 37);
 
         let down = down_at(&mut corrector, timeline_start, 2_010, (10_200, 8_100));
+        assert_eq!(down, (10_000, 8_000));
+    }
+
+    #[test]
+    fn hover_from_before_a_tablet_clock_restart_is_forgotten() {
+        let mut corrector = PreciseAnchorCorrector::default();
+        hover_at(&mut corrector, 90_000, 0, (10_000, 8_000));
+        hover_at(&mut corrector, 12, 0, (10_000, 8_000));
+
+        let down = down_at(&mut corrector, 12, 160, (10_100, 8_050));
         assert_eq!(down, (10_000, 8_000));
     }
 

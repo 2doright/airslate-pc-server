@@ -564,6 +564,10 @@ fn compact_stylus_queue(
     let StylusWorkerEvent::Stylus { session_id, sample } = incoming else {
         return;
     };
+    // The worker drops a frame overtaken in transit, so it must not displace anything either.
+    if overtaken_in_queue(events, session_id, sample) {
+        return;
+    }
     if preempt && sample.frame.event_type == StylusEventType::Down {
         events.retain(|event| !matches!(event, StylusWorkerEvent::Stylus { session_id: queued, .. } if queued == session_id));
         return;
@@ -572,14 +576,8 @@ fn compact_stylus_queue(
         && sample.frame.event_type == StylusEventType::Move
         && sample.frame.flags.is_contact()
     {
-        let stroke_start = events.iter().rposition(|event| matches!(event,
-            StylusWorkerEvent::Stylus { session_id: queued, sample: queued_sample }
-            if queued == session_id && matches!(queued_sample.frame.event_type, StylusEventType::Down | StylusEventType::Up | StylusEventType::Cancel)
-        )).map_or(0, |boundary| boundary + 1);
+        let stroke_start = replaceable_moves_start(events, session_id);
         for index in (stroke_start..events.len()).rev() {
-            if !supersedes(sample, &events[index]) {
-                continue;
-            }
             if matches!(&events[index],
                 StylusWorkerEvent::Stylus { session_id: queued, sample: queued_sample }
                 if queued == session_id && queued_sample.frame.event_type == StylusEventType::Move && queued_sample.frame.flags.is_contact()
@@ -609,9 +607,6 @@ fn compact_stylus_queue(
         if !is_consecutive_hover_move {
             break;
         }
-        if !supersedes(sample, &events[index]) {
-            continue;
-        }
 
         let should_remove = matches!(hover_policy, HoverMovePolicy::Latest)
             || hover_policy.interval_ms().is_some_and(|interval_ms| {
@@ -633,14 +628,45 @@ fn compact_stylus_queue(
     }
 }
 
-/// Whether `incoming` is newer in sequence than the queued stylus event, so it may take its
-/// place. A frame overtaken in transit never evicts the newer frame that overtook it.
-fn supersedes(incoming: &StylusSample, queued: &StylusWorkerEvent) -> bool {
-    matches!(
-        queued,
-        StylusWorkerEvent::Stylus { sample, .. }
-            if sequence_delta(sample.frame.seq, incoming.frame.seq) > 0
-    )
+/// Whether a frame of the session that is already queued is newer than `incoming`.
+fn overtaken_in_queue(
+    events: &VecDeque<StylusWorkerEvent>,
+    session_id: &str,
+    incoming: &StylusSample,
+) -> bool {
+    events.iter().any(|event| match event {
+        StylusWorkerEvent::Stylus {
+            session_id: queued,
+            sample,
+        } => queued == session_id && sequence_delta(sample.frame.seq, incoming.frame.seq) <= 0,
+        _ => false,
+    })
+}
+
+/// Index from which queued contact moves of the session's current stroke may be replaced by a
+/// newer one. The frame that touches the pen down stays: a Down, or the first contact frame
+/// after hover, a lift or a cancel.
+fn replaceable_moves_start(events: &VecDeque<StylusWorkerEvent>, session_id: &str) -> usize {
+    let boundary = events.iter().rposition(|event| match event {
+        StylusWorkerEvent::Stylus {
+            session_id: queued,
+            sample,
+        } => queued == session_id && !is_contact_move(&sample.frame),
+        _ => false,
+    });
+    match boundary {
+        None => 0,
+        Some(index) if is_in_contact(&events[index]) => index + 1,
+        Some(index) => index + 2,
+    }
+}
+
+fn is_contact_move(frame: &StylusFrame) -> bool {
+    frame.event_type == StylusEventType::Move && frame.flags.is_contact()
+}
+
+fn is_in_contact(event: &StylusWorkerEvent) -> bool {
+    matches!(event, StylusWorkerEvent::Stylus { sample, .. } if sample.frame.flags.is_contact())
 }
 
 fn can_coalesce_shortcut(queued: &ShortcutWorkerEvent, incoming: &ShortcutWorkerEvent) -> bool {
@@ -837,6 +863,9 @@ impl StylusWorker {
             .state
             .as_ref()
             .is_some_and(|active| active.session_id == session_id && active.is_contact);
+        let mut frame = sample.frame;
+        frame.event_type =
+            contact_transition(frame.event_type, was_in_contact, frame.flags.is_contact());
         if self
             .state
             .as_ref()
@@ -850,28 +879,27 @@ impl StylusWorker {
             .load(Ordering::Acquire);
         let drawn = self
             .precise_anchor_corrector
-            .process(&sample.frame, correction_enabled);
+            .process(&frame, correction_enabled);
         let pressure = self
             .pressure_settings
             .read()
-            .map(|settings| settings.map_pressure(sample.frame.pressure))
-            .unwrap_or_else(|_| default_pressure(sample.frame.pressure));
-        let mut command = pen_command(&sample.monitor, &sample.frame, drawn, pressure, sampled_at);
-        command.kind = contact_transition(command.kind, was_in_contact, command.is_contact);
-        self.record_command_state(&session_id, &command);
+            .map(|settings| settings.map_pressure(frame.pressure))
+            .unwrap_or_else(|_| default_pressure(frame.pressure));
+        let command = pen_command(&sample.monitor, &frame, drawn, pressure, sampled_at);
 
         let injection_started = self.metrics.injection_started();
-        let result = self.injector.inject(command);
+        let result = self.injector.inject(command.clone());
         self.metrics
             .record_injection(injection_started, result.is_ok());
 
-        if let Err(error) = result {
-            warn!(
+        match result {
+            Ok(()) => self.record_command_state(&session_id, &command),
+            Err(error) => warn!(
                 session_id = %session_id,
-                seq = sample.frame.seq,
+                seq = frame.seq,
                 error = %error,
                 "failed to inject stylus frame"
-            );
+            ),
         }
     }
 
@@ -1116,18 +1144,14 @@ fn map_position(monitor: &MonitorInfo, point: TabletPoint) -> (f64, f64) {
 /// the frame carries the touch or lift itself, even if the Down or Up frame that announced it was
 /// lost or overtaken in transit.
 fn contact_transition(
-    kind: PenInjectionCommandKind,
+    event_type: StylusEventType,
     was_in_contact: bool,
     is_contact: bool,
-) -> PenInjectionCommandKind {
-    match kind {
-        PenInjectionCommandKind::Update if is_contact && !was_in_contact => {
-            PenInjectionCommandKind::Down
-        }
-        PenInjectionCommandKind::Update if !is_contact && was_in_contact => {
-            PenInjectionCommandKind::Up
-        }
-        kind => kind,
+) -> StylusEventType {
+    match event_type {
+        StylusEventType::Move if is_contact && !was_in_contact => StylusEventType::Down,
+        StylusEventType::Move if !is_contact && was_in_contact => StylusEventType::Up,
+        event_type => event_type,
     }
 }
 
@@ -1429,6 +1453,27 @@ mod tests {
         );
 
         assert_eq!(events.len(), 2);
+    }
+
+    #[test]
+    fn latest_priority_keeps_the_first_contact_after_hover() {
+        let mut events = VecDeque::from([
+            stylus_worker_event(1, StylusEventType::Move),
+            contact_move(2, 2, 0.5),
+            contact_move(3, 3, 0.5),
+        ]);
+        let incoming = contact_move(4, 4, 0.5);
+        compact_stylus_queue(
+            &mut events,
+            &incoming,
+            true,
+            0,
+            HoverMovePolicy::PreserveAll,
+            false,
+        );
+
+        assert_eq!(events.len(), 2);
+        assert!(events.iter().any(|event| matches!(event, StylusWorkerEvent::Stylus { sample, .. } if sample.frame.seq == 2)));
     }
 
     #[test]
@@ -1904,12 +1949,12 @@ mod tests {
 
     #[test]
     fn contact_changes_carry_their_own_touch_or_lift() {
-        use PenInjectionCommandKind::{Down, Up, Update};
+        use StylusEventType::{Down, Move, Up};
 
-        assert_eq!(contact_transition(Update, false, true), Down);
-        assert_eq!(contact_transition(Update, true, false), Up);
-        assert_eq!(contact_transition(Update, true, true), Update);
-        assert_eq!(contact_transition(Update, false, false), Update);
+        assert_eq!(contact_transition(Move, false, true), Down);
+        assert_eq!(contact_transition(Move, true, false), Up);
+        assert_eq!(contact_transition(Move, true, true), Move);
+        assert_eq!(contact_transition(Move, false, false), Move);
         assert_eq!(contact_transition(Up, true, false), Up);
         assert_eq!(contact_transition(Down, false, true), Down);
     }

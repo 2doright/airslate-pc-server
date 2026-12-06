@@ -98,6 +98,7 @@ impl ProximityState {
             }
             PenInjectionCommandKind::Up => {
                 events.push(key_event(Key::ButtonTouch, 0));
+                push_pen_axes(&mut events, command, geometry);
             }
             PenInjectionCommandKind::Cancel => {
                 events.push(key_event(Key::ButtonTouch, 0));
@@ -243,6 +244,20 @@ mod tests {
         assert!(in_proximity);
         assert_eq!(syn_count(&events), 1);
         assert!(!has(&events, Key::ButtonToolPen.code(), 0));
+    }
+
+    #[test]
+    fn up_frame_reports_where_the_pen_lifted() {
+        let (events, _) = build(PenInjectionCommandKind::Up, true, false);
+        assert!(has(&events, Key::ButtonTouch.code(), 0));
+        assert!(has_axis(&events, AbsoluteAxis::X));
+        assert!(has_axis(&events, AbsoluteAxis::Y));
+    }
+
+    fn has_axis(events: &[sys::input_event], axis: AbsoluteAxis) -> bool {
+        events.iter().any(|event| {
+            event.type_ == EventKind::Absolute.code() && event.code == axis.code()
+        })
     }
 
     #[test]
