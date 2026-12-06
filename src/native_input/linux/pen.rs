@@ -313,7 +313,8 @@ mod tests {
         assert_eq!(geometry.axis_x(1919.0), 32_767);
         assert_eq!(geometry.axis_x(1920.0), 32_767);
         assert_eq!(geometry.axis_x(-100.0), 0);
-        assert_eq!(geometry.axis_y(960.0), 960 * 32_767 / 1_079);
+        // 960 / 1_079 of the axis range, to the nearest axis unit.
+        assert_eq!(geometry.axis_y(960.0), 29_153);
     }
 
     #[test]
