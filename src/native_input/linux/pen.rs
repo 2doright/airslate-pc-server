@@ -255,9 +255,9 @@ mod tests {
     }
 
     fn has_axis(events: &[sys::input_event], axis: AbsoluteAxis) -> bool {
-        events.iter().any(|event| {
-            event.type_ == EventKind::Absolute.code() && event.code == axis.code()
-        })
+        events
+            .iter()
+            .any(|event| event.type_ == EventKind::Absolute.code() && event.code == axis.code())
     }
 
     #[test]

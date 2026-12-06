@@ -1,8 +1,4 @@
-use std::{
-    collections::VecDeque,
-    ops::RangeInclusive,
-    time::Duration,
-};
+use std::{collections::VecDeque, ops::RangeInclusive, time::Duration};
 
 use tracing::info;
 
@@ -113,9 +109,11 @@ impl HoverTrail {
         self.observations
             .push_back(HoverObservation { sampled_at, point });
 
-        while self.observations.get(1).is_some_and(|next| {
-            sampled_at.saturating_sub(next.sampled_at) >= AIM_HISTORY
-        }) {
+        while self
+            .observations
+            .get(1)
+            .is_some_and(|next| sampled_at.saturating_sub(next.sampled_at) >= AIM_HISTORY)
+        {
             self.observations.pop_front();
         }
     }
