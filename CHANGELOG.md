@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Unreleased
+
+- keep the collapsed sidebar as an icon rail by default; hover expansion is now opt-in in Settings
+- disconnect from the collapsed sidebar: pointing at the connected status dot turns it into an
+  unplug button
+- replace the stop icon next to the connection status with a labelled "断开" button
+
 ## 2.0.0 - 2026-12-05
 
 - add an optional Windows mouse-output compatibility mode with immediate switching for applications that only read mouse input, with pen pressure unavailable while enabled

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { CircleStop, Command, Info, Keyboard, PenTool, Radio, Settings, Sparkles, Spline, Touchpad } from 'lucide-react';
+import { Command, Info, Keyboard, PenTool, Radio, Settings, Sparkles, Spline, Touchpad, Unplug } from 'lucide-react';
 import { AboutPage, ROADMAP_URL, hasAvailableUpdate } from './components/about-page';
 import { ComingSoonPage } from './components/coming-soon-page';
 import { ConnectionPage } from './components/connection-page';
@@ -386,11 +386,12 @@ function SidebarStatus(props: {
           type="button"
           className="sidebar-status__action"
           aria-label="断开现有/残留连接"
-          title={props.collapsed ? '已连接 · 点击断开连接' : '断开现有/残留连接'}
+          title={props.collapsed ? '已连接 · 点击断开' : '断开现有/残留连接'}
           onClick={props.onDisconnect}
           disabled={props.disconnectDisabled}
         >
-          <CircleStop aria-hidden="true" />
+          <Unplug className="sidebar-status__action-icon" aria-hidden="true" />
+          <span className="sidebar-status__action-label" aria-hidden="true">断开</span>
         </button>
       ) : null}
     </div>
