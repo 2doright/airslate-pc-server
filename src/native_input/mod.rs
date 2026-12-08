@@ -25,8 +25,7 @@ pub fn create_pen_injector(
 ) -> Result<Arc<dyn PenInjector>, AppError> {
     #[cfg(windows)]
     {
-        let _ = workspace;
-        windows::create_pen_injector(input_processing_settings)
+        windows::create_pen_injector(workspace, input_processing_settings)
     }
 
     #[cfg(not(windows))]

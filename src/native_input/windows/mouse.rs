@@ -261,6 +261,12 @@ mod tests {
             y: f64::from(y),
             tablet_x: 16_000,
             tablet_y: 10_000,
+            monitor: crate::workspace::MonitorBounds {
+                pixel_width: 1920,
+                pixel_height: 1080,
+                virtual_left: 0,
+                virtual_top: 0,
+            },
             sampled_at: Instant::now(),
             kind,
             in_range: !matches!(kind, PenInjectionCommandKind::Cancel),

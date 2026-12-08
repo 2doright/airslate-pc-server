@@ -226,6 +226,17 @@ pub fn set_precise_anchor_correction_enabled(
 }
 
 #[tauri::command]
+pub fn set_stroke_smoothing_enabled(
+    state: State<'_, AppContext>,
+    enabled: bool,
+) -> Result<(), String> {
+    state
+        .runtime
+        .set_stroke_smoothing_enabled(enabled)
+        .map_err(error_message)
+}
+
+#[tauri::command]
 pub fn set_update_channel(state: State<'_, AppContext>, channel: String) -> Result<(), String> {
     let channel = parse_update_channel(&channel)?;
     state

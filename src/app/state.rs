@@ -29,6 +29,7 @@ pub struct InputProcessingSettings {
     pub hover_move_policy: AtomicU8,
     pub preempt_previous_stroke: AtomicBool,
     pub precise_anchor_correction_enabled: AtomicBool,
+    pub stroke_smoothing_enabled: AtomicBool,
     pub pointer_output: AtomicU8,
 }
 
@@ -44,6 +45,7 @@ impl InputProcessingSettings {
             precise_anchor_correction_enabled: AtomicBool::new(
                 config.precise_anchor_correction_enabled,
             ),
+            stroke_smoothing_enabled: AtomicBool::new(config.stroke_smoothing_enabled),
             pointer_output: AtomicU8::new(config.pointer_output.as_u8()),
         }
     }
@@ -823,6 +825,22 @@ impl AppRuntime {
         config.save(&self.config_path)?;
         self.input_processing_settings
             .precise_anchor_correction_enabled
+            .store(enabled, Ordering::Release);
+        Ok(())
+    }
+
+    pub fn set_stroke_smoothing_enabled(&self, enabled: bool) -> Result<(), AppError> {
+        let mut config = self
+            .config
+            .lock()
+            .map_err(|_| AppError::StatePoisoned("config"))?;
+        let mut updated = config.clone();
+        updated.stroke_smoothing_enabled = enabled;
+        updated.normalize();
+        updated.save(&self.config_path)?;
+        *config = updated;
+        self.input_processing_settings
+            .stroke_smoothing_enabled
             .store(enabled, Ordering::Release);
         Ok(())
     }

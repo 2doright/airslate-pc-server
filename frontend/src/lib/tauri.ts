@@ -75,6 +75,7 @@ export interface AppBootstrapDto {
   hoverMovePolicy: HoverMovePolicyLevel;
   preemptPreviousStroke: boolean;
   preciseAnchorCorrectionEnabled: boolean;
+  strokeSmoothingEnabled: boolean;
   pointerOutput: PointerOutput;
   pointerOutputSupported: boolean;
   wiredConnectionEnabled: boolean;
@@ -188,6 +189,10 @@ export async function setPreemptPreviousStroke(enabled: boolean) {
 
 export async function setPreciseAnchorCorrectionEnabled(enabled: boolean) {
   return invoke('set_precise_anchor_correction_enabled', { enabled });
+}
+
+export async function setStrokeSmoothingEnabled(enabled: boolean) {
+  return invoke('set_stroke_smoothing_enabled', { enabled });
 }
 
 export async function setUpdateChannel(channel: UpdateChannel) {

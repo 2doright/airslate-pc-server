@@ -186,6 +186,12 @@ mod tests {
             y: 0.0,
             tablet_x: 0,
             tablet_y: 0,
+            monitor: crate::workspace::MonitorBounds {
+                pixel_width: 1920,
+                pixel_height: 1080,
+                virtual_left: 0,
+                virtual_top: 0,
+            },
             sampled_at: Instant::now(),
             kind,
             in_range,

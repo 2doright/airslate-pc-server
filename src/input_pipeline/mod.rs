@@ -56,6 +56,8 @@ pub struct PenInjectionCommand {
     pub y: f64,
     pub tablet_x: u16,
     pub tablet_y: u16,
+    /// Target monitor bounds that `x` and `y` were mapped onto.
+    pub monitor: MonitorBounds,
     /// When the tablet sampled this position, on the PC's monotonic clock.
     pub sampled_at: Instant,
     pub kind: PenInjectionCommandKind,
@@ -78,6 +80,7 @@ struct ActivePenState {
     y: f64,
     tablet_x: u16,
     tablet_y: u16,
+    monitor: MonitorBounds,
     in_range: bool,
     is_contact: bool,
 }
@@ -90,6 +93,7 @@ impl ActivePenState {
             y: self.y,
             tablet_x: self.tablet_x,
             tablet_y: self.tablet_y,
+            monitor: self.monitor,
             sampled_at: Instant::now(),
             kind: PenInjectionCommandKind::Cancel,
             in_range: false,
@@ -970,21 +974,30 @@ impl StylusWorker {
             .precise_anchor_corrector
             .prepare(&frame, correction_enabled);
         let drawn = prepared_anchor.drawn;
+        let smoothing_enabled = self
+            .input_processing_settings
+            .stroke_smoothing_enabled
+            .load(Ordering::Acquire);
         let tablet_time = Duration::from_millis(frame.timestamp);
         let mut next_smoother = self.smoother;
-        let smoothed = match frame.event_type {
-            StylusEventType::Down => next_smoother.anchor(drawn, tablet_time),
-            StylusEventType::Move if frame.flags.is_contact() => {
-                next_smoother.filter(drawn, tablet_time)
-            }
-            StylusEventType::Up => {
-                let point = next_smoother.filter(drawn, tablet_time);
-                next_smoother.reset();
-                point
-            }
-            StylusEventType::Move | StylusEventType::Cancel => {
-                next_smoother.reset();
-                NormalizedPoint::from_tablet(drawn)
+        let smoothed = if !smoothing_enabled {
+            next_smoother.reset();
+            NormalizedPoint::from_tablet(drawn)
+        } else {
+            match frame.event_type {
+                StylusEventType::Down => next_smoother.anchor(drawn, tablet_time),
+                StylusEventType::Move if frame.flags.is_contact() => {
+                    next_smoother.filter(drawn, tablet_time)
+                }
+                StylusEventType::Up => {
+                    let point = next_smoother.filter(drawn, tablet_time);
+                    next_smoother.reset();
+                    point
+                }
+                StylusEventType::Move | StylusEventType::Cancel => {
+                    next_smoother.reset();
+                    NormalizedPoint::from_tablet(drawn)
+                }
             }
         };
         let pressure = self
@@ -1118,6 +1131,7 @@ impl StylusWorker {
             y: command.y,
             tablet_x: command.tablet_x,
             tablet_y: command.tablet_y,
+            monitor: command.monitor,
             in_range: command.in_range,
             is_contact: command.is_contact,
         });
@@ -1246,6 +1260,7 @@ fn pen_command(
         y,
         tablet_x: tablet.x,
         tablet_y: tablet.y,
+        monitor,
         sampled_at,
         kind: map_command_kind(frame.event_type),
         in_range,
@@ -2033,19 +2048,71 @@ mod tests {
         drop(pipeline);
 
         let commands = injector.commands.lock().expect("injector should lock");
-        let kinds: Vec<_> = commands.iter().map(|command| command.kind).collect();
+        let drawn: Vec<_> = commands
+            .iter()
+            .map(|command| (command.kind, command.tablet_x))
+            .collect();
         assert_eq!(
-            kinds,
+            drawn,
             vec![
-                PenInjectionCommandKind::Down,
-                PenInjectionCommandKind::Update,
-                PenInjectionCommandKind::Up,
+                (PenInjectionCommandKind::Down, 1_000),
+                (PenInjectionCommandKind::Update, 1_200),
+                (PenInjectionCommandKind::Up, 1_200),
             ]
         );
-        assert_eq!(commands[0].tablet_x, 1_000);
-        assert!(commands[1].tablet_x > 1_000);
-        assert!(commands[2].tablet_x >= commands[1].tablet_x);
-        assert!(commands[2].tablet_x <= 1_200);
+    }
+
+    #[test]
+    fn stroke_smoothing_filters_contact_moves_only_when_enabled() {
+        let injector = Arc::new(RecordingInjector::default());
+        let settings = Arc::new(crate::app::state::InputProcessingSettings::default());
+        let pipeline = StylusInputPipeline::new_with_settings(
+            test_workspace(),
+            injector.clone(),
+            Arc::new(RecordingShortcutExecutor::default()),
+            test_pressure_settings(),
+            test_shortcut_profile(),
+            crate::shortcut::null_radial_menu_overlay(),
+            settings.clone(),
+        );
+
+        settings
+            .stroke_smoothing_enabled
+            .store(true, Ordering::Release);
+
+        let mut hover = stylus_frame(StylusEventType::Move, 0b0000_0001, 800, 1_000);
+        hover.timestamp = 10;
+        let mut down = stylus_frame(StylusEventType::Down, 0b0000_0011, 1_000, 1_000);
+        down.timestamp = 12;
+        let mut jitter_left = stylus_frame(StylusEventType::Move, 0b0000_0011, 1_020, 1_000);
+        jitter_left.timestamp = 14;
+        let mut jitter_right = stylus_frame(StylusEventType::Move, 0b0000_0011, 980, 1_000);
+        jitter_right.timestamp = 16;
+        let mut up = stylus_frame(StylusEventType::Up, 0b0000_0001, 1_000, 1_000);
+        up.timestamp = 18;
+
+        for frame in [hover, down, jitter_left, jitter_right, up] {
+            emit_stylus(&pipeline, frame);
+        }
+        let smoothed_commands = wait_for_commands(&injector, 5);
+        assert_eq!(smoothed_commands[0].tablet_x, 800);
+        assert_eq!(smoothed_commands[1].tablet_x, 1_000);
+        assert!(smoothed_commands[2].tablet_x > 1_000 && smoothed_commands[2].tablet_x < 1_020);
+        assert!(smoothed_commands[3].tablet_x > 980 && smoothed_commands[3].tablet_x < 1_020);
+
+        settings
+            .stroke_smoothing_enabled
+            .store(false, Ordering::Release);
+        let mut raw_down = stylus_frame(StylusEventType::Down, 0b0000_0011, 2_000, 1_000);
+        raw_down.timestamp = 30;
+        let mut raw_move = stylus_frame(StylusEventType::Move, 0b0000_0011, 2_050, 1_000);
+        raw_move.timestamp = 32;
+        emit_stylus(&pipeline, raw_down);
+        emit_stylus(&pipeline, raw_move);
+
+        let all_commands = wait_for_commands(&injector, 7);
+        assert_eq!(all_commands[5].tablet_x, 2_000);
+        assert_eq!(all_commands[6].tablet_x, 2_050);
     }
 
     #[test]
