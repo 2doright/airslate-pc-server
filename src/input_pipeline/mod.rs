@@ -279,7 +279,13 @@ impl InputPipelineMetrics {
             }
             if frame.x != prev_x || frame.y != prev_y {
                 self.distinct_contact_coords.fetch_add(1, Ordering::Relaxed);
-                let (px0, py0) = map_position(monitor, TabletPoint { x: prev_x, y: prev_y });
+                let (px0, py0) = map_position(
+                    monitor,
+                    TabletPoint {
+                        x: prev_x,
+                        y: prev_y,
+                    },
+                );
                 let (px1, py1) = map_position(monitor, TabletPoint::of(frame));
                 let step_px_x10 = ((px1 - px0).hypot(py1 - py0) * 10.0).round() as u64;
                 update_max_u64(&self.contact_step_max_px_x10, step_px_x10);
