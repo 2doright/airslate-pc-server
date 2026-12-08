@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- smooth contact strokes with an isotropic speed-adaptive One Euro Filter driven by tablet timestamps, suppressing low-speed sensor wobble while preserving sharp landings and sub-millisecond tracking during fast hatching
+- tighten Windows synthetic pen lifecycle flags, button transitions, future-timestamp clamping, and `ERROR_NOT_READY` retry handling while smoothly slewing expired sample-clock latency floors across strokes
+- raise Windows realtime ingest/injection thread priority and remove per-frame heap allocations across USB framing, UDP dispatch, workspace bounds lookup, and smart pen-down commit
 - bring back the USB icon on the wired connection tile in place of the generic plug
 - give the tray its own icon whose tile reaches the edges and whose "A" fills about 86% of it,
   instead of the app icon with its margins, so it no longer looks small next to other tray icons

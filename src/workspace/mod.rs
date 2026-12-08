@@ -11,6 +11,6 @@ mod windows;
 
 #[allow(unused_imports)]
 pub use self::{
-    model::{ActiveWorkspace, MonitorId, MonitorInfo, WorkspaceSnapshot},
+    model::{ActiveWorkspace, MonitorBounds, MonitorId, MonitorInfo, WorkspaceSnapshot},
     service::WorkspaceService,
 };

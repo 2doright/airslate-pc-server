@@ -7,6 +7,9 @@ use std::{
 /// tablet and the PC stays far below one sample interval over this span, while it still bridges
 /// stretches in which every packet is held back by radio or USB batching.
 const LATENCY_FLOOR_WINDOW: Duration = Duration::from_secs(2);
+/// Limits upward floor adjustment to 5% of elapsed time between samples so an expired floor
+/// adapts smoothly instead of injecting a multi-millisecond step mid-stroke.
+const UPWARD_FLOOR_SLEW_DIVISOR: i128 = 20;
 
 /// Maps tablet sample timestamps onto the PC's monotonic clock.
 ///
@@ -20,6 +23,7 @@ pub(super) struct SampleClock {
     origin_tablet_ms: u64,
     origin_arrival: Instant,
     last_tablet_ms: u64,
+    active_floor_nanos: i128,
     /// Lags inside the window, increasing from front to back, so the front is the floor.
     floor_candidates: VecDeque<LagObservation>,
 }
@@ -37,6 +41,7 @@ impl SampleClock {
             origin_tablet_ms: tablet_ms,
             origin_arrival: arrival,
             last_tablet_ms: tablet_ms,
+            active_floor_nanos: 0,
             floor_candidates: VecDeque::new(),
         }
     }
@@ -48,6 +53,7 @@ impl SampleClock {
             // The tablet clock restarted: samples before and after it share no time base.
             *self = Self::new(tablet_ms, arrival);
         }
+        let tablet_dt_ms = tablet_ms - self.last_tablet_ms;
         self.last_tablet_ms = tablet_ms;
 
         let tablet_nanos = i128::from(tablet_ms - self.origin_tablet_ms) * NANOS_PER_MILLI;
@@ -70,14 +76,21 @@ impl SampleClock {
             self.floor_candidates.pop_front();
         }
 
-        let floor = self
+        let window_floor = self
             .floor_candidates
             .front()
             .expect("the current arrival is always a floor candidate")
             .lag_nanos;
-        // The floor is the lag of a sample no later than this one on a monotonic tablet clock,
-        // so the mapped time lies between that sample's arrival and this sample's arrival.
-        let since_origin = u64::try_from(tablet_nanos + floor)
+        if window_floor <= self.active_floor_nanos {
+            self.active_floor_nanos = window_floor;
+        } else {
+            let max_step = i128::from(tablet_dt_ms) * NANOS_PER_MILLI / UPWARD_FLOOR_SLEW_DIVISOR;
+            self.active_floor_nanos = (self.active_floor_nanos + max_step).min(window_floor);
+        }
+
+        // The active floor never exceeds the current window floor, so the mapped time stays
+        // monotonic between the clock origin and this sample's arrival.
+        let since_origin = u64::try_from(tablet_nanos + self.active_floor_nanos)
             .expect("a sample maps between the clock origin and its own arrival");
         self.origin_arrival + Duration::from_nanos(since_origin)
     }
@@ -166,5 +179,55 @@ mod tests {
         assert_eq!(clock.sampled_at(0, start), start);
         assert_eq!(clock.sampled_at(u64::MAX, start + ms(8)), start + ms(8));
         assert_eq!(clock.sampled_at(u64::MAX, start + ms(9)), start + ms(8));
+    }
+
+    #[test]
+    fn expiring_floor_slews_gradually_during_continuous_stroke() {
+        let start = Instant::now();
+        let mut clock = SampleClock::new(0, start);
+        let mut prev = clock.sampled_at(0, start);
+
+        // Continuous 250 Hz stroke arriving with 8 ms extra transport lag across the 2 s window.
+        let mut max_step = Duration::ZERO;
+        for step in 1_u64..=600 {
+            let tablet_ms = step * 4;
+            let arrival = start + ms(tablet_ms + 8);
+            let mapped = clock.sampled_at(tablet_ms, arrival);
+            assert!(mapped >= prev);
+            assert!(mapped <= arrival);
+            max_step = max_step.max(mapped.duration_since(prev));
+            prev = mapped;
+        }
+
+        // An 8 ms floor expiry spreads smoothly (~0.2 ms extra per 4 ms frame) instead of jumping.
+        assert!(max_step <= Duration::from_micros(4_300));
+    }
+
+    #[test]
+    fn burst_after_stall_limits_floor_slew_to_tablet_sample_interval() {
+        let start = Instant::now();
+        let mut clock = SampleClock::new(0, start);
+        let mut prev = clock.sampled_at(0, start);
+
+        // Run up to the floor window expiry with an 8 ms higher lag.
+        for step in 1_u64..=500 {
+            let tablet_ms = step * 4;
+            prev = clock.sampled_at(tablet_ms, start + ms(tablet_ms + 8));
+        }
+
+        // Next 20 samples are held back for an 80 ms stall and arrive together as one burst.
+        let burst_arrival = start + ms(520 * 4 + 8);
+        let mut max_step = Duration::ZERO;
+        for step in 501_u64..=520 {
+            let tablet_ms = step * 4;
+            let mapped = clock.sampled_at(tablet_ms, burst_arrival);
+            assert!(mapped >= prev);
+            assert!(mapped <= burst_arrival);
+            max_step = max_step.max(mapped.duration_since(prev));
+            prev = mapped;
+        }
+
+        // Slew stays bounded to 5% of each 4 ms sample interval even across the 80 ms stall.
+        assert!(max_step <= Duration::from_micros(4_300));
     }
 }

@@ -1,5 +1,6 @@
 mod anchor;
 mod sample_clock;
+mod smoother;
 
 use std::{
     collections::{HashSet, VecDeque},
@@ -24,11 +25,12 @@ use crate::{
         ShortcutRuntime,
     },
     udp_ingest::{IncomingEvent, IncomingEventSink},
-    workspace::{MonitorInfo, WorkspaceService},
+    workspace::{MonitorBounds, WorkspaceService},
 };
 
 use anchor::{PreciseAnchorCorrector, TabletPoint};
 use sample_clock::SampleClock;
+use smoother::{NormalizedPoint, StrokeSmoother};
 
 const LOGICAL_COORD_MAX: u16 = 32_767;
 const WINDOWS_PRESSURE_MAX: u32 = 1_024;
@@ -47,7 +49,7 @@ pub enum PenInjectionCommandKind {
     Cancel,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PenInjectionCommand {
     /// Desktop position in physical pixels, kept at sub-pixel precision.
     pub x: f64,
@@ -141,7 +143,7 @@ enum StylusWorkerEvent {
 struct StylusSample {
     frame: StylusFrame,
     /// The target monitor when the frame arrived; queued frames stay on it.
-    monitor: MonitorInfo,
+    monitor: MonitorBounds,
     queued_at: Option<Instant>,
     accepted_at: Instant,
     preempt_previous: bool,
@@ -162,6 +164,12 @@ struct InputPipelineMetrics {
     injection_attempts: AtomicU64,
     injection_total_us: AtomicU64,
     injection_max_us: AtomicU64,
+    contact_move_samples: AtomicU64,
+    distinct_contact_coords: AtomicU64,
+    same_ms_contact_samples: AtomicU64,
+    tablet_dt_max_ms: AtomicU64,
+    contact_step_max_px_x10: AtomicU64,
+    last_contact_sample: Mutex<Option<(u16, u16, u64)>>,
 }
 
 impl InputPipelineMetrics {
@@ -181,6 +189,12 @@ impl InputPipelineMetrics {
             injection_attempts: AtomicU64::new(0),
             injection_total_us: AtomicU64::new(0),
             injection_max_us: AtomicU64::new(0),
+            contact_move_samples: AtomicU64::new(0),
+            distinct_contact_coords: AtomicU64::new(0),
+            same_ms_contact_samples: AtomicU64::new(0),
+            tablet_dt_max_ms: AtomicU64::new(0),
+            contact_step_max_px_x10: AtomicU64::new(0),
+            last_contact_sample: Mutex::new(None),
         }
     }
 
@@ -223,7 +237,55 @@ impl InputPipelineMetrics {
     fn reset_sequence(&self) {
         if self.enabled {
             self.last_sequence.store(0, Ordering::Relaxed);
+            self.reset_contact_tracking();
         }
+    }
+
+    fn reset_contact_tracking(&self) {
+        if self.enabled
+            && let Ok(mut last) = self.last_contact_sample.lock()
+        {
+            *last = None;
+        }
+    }
+
+    fn record_contact_kinematics(&self, monitor: MonitorBounds, frame: &StylusFrame) {
+        if !self.enabled {
+            return;
+        }
+        let Ok(mut last) = self.last_contact_sample.lock() else {
+            return;
+        };
+        if !frame.flags.is_contact()
+            || matches!(
+                frame.event_type,
+                StylusEventType::Up | StylusEventType::Cancel
+            )
+        {
+            *last = None;
+            return;
+        }
+        if frame.event_type == StylusEventType::Down {
+            *last = Some((frame.x, frame.y, frame.timestamp));
+            return;
+        }
+
+        self.contact_move_samples.fetch_add(1, Ordering::Relaxed);
+        if let Some((prev_x, prev_y, prev_ts)) = *last {
+            if frame.timestamp == prev_ts {
+                self.same_ms_contact_samples.fetch_add(1, Ordering::Relaxed);
+            } else if frame.timestamp > prev_ts {
+                update_max_u64(&self.tablet_dt_max_ms, frame.timestamp - prev_ts);
+            }
+            if frame.x != prev_x || frame.y != prev_y {
+                self.distinct_contact_coords.fetch_add(1, Ordering::Relaxed);
+                let (px0, py0) = map_position(monitor, TabletPoint { x: prev_x, y: prev_y });
+                let (px1, py1) = map_position(monitor, TabletPoint::of(frame));
+                let step_px_x10 = ((px1 - px0).hypot(py1 - py0) * 10.0).round() as u64;
+                update_max_u64(&self.contact_step_max_px_x10, step_px_x10);
+            }
+        }
+        *last = Some((frame.x, frame.y, frame.timestamp));
     }
 
     fn record_queue_depth(&self, depth: usize) {
@@ -274,6 +336,8 @@ impl InputPipelineMetrics {
         let queue_wait_total_us = self.queue_wait_total_us.load(Ordering::Relaxed);
         let injection_attempts = self.injection_attempts.load(Ordering::Relaxed);
         let injection_total_us = self.injection_total_us.load(Ordering::Relaxed);
+        let contact_step_max_px =
+            self.contact_step_max_px_x10.load(Ordering::Relaxed) as f64 / 10.0;
         info!(
             reason,
             accepted_samples = accepted,
@@ -286,6 +350,11 @@ impl InputPipelineMetrics {
             queue_wait_max_us = self.queue_wait_max_us.load(Ordering::Relaxed),
             injection_avg_us = average_micros(injection_total_us, injection_attempts),
             injection_max_us = self.injection_max_us.load(Ordering::Relaxed),
+            contact_move_samples = self.contact_move_samples.load(Ordering::Relaxed),
+            distinct_contact_coords = self.distinct_contact_coords.load(Ordering::Relaxed),
+            same_ms_contact_samples = self.same_ms_contact_samples.load(Ordering::Relaxed),
+            tablet_dt_max_ms = self.tablet_dt_max_ms.load(Ordering::Relaxed),
+            contact_step_max_px,
             "stylus input pipeline metrics"
         );
     }
@@ -549,10 +618,8 @@ impl StylusInputPipeline {
         }
     }
 
-    fn current_monitor(&self) -> Result<MonitorInfo, AppError> {
-        self.workspace
-            .current_workspace()
-            .map(|workspace| workspace.monitor)
+    fn current_monitor(&self) -> Result<MonitorBounds, AppError> {
+        self.workspace.current_monitor_bounds()
     }
 }
 
@@ -698,7 +765,6 @@ impl IncomingEventSink for StylusInputPipeline {
             | IncomingEvent::UsbStylus { session_id, frame } => {
                 self.metrics.record_sequence(frame.seq);
                 self.metrics.record_accepted();
-                let shortcut_session_id = session_id.clone();
                 let seq = frame.seq;
                 let flags = frame.flags;
                 let has_pulse = has_shortcut_pulse(flags);
@@ -712,16 +778,24 @@ impl IncomingEventSink for StylusInputPipeline {
 
                 match self.current_monitor() {
                     Ok(monitor) => {
-                        if !frame.flags.is_contact() || has_pulse {
-                            let (x, y) = map_position(&monitor, TabletPoint::of(&frame));
+                        if !flags.is_contact() || has_pulse {
+                            let (x, y) = map_position(monitor, TabletPoint::of(&frame));
                             self.send_shortcut(ShortcutWorkerEvent::PointerContextUpdated {
-                                session_id: shortcut_session_id.clone(),
+                                session_id: session_id.clone(),
                                 point: ScreenPoint {
                                     x: round_to_pixel(x),
                                     y: round_to_pixel(y),
                                 },
-                                in_range: frame.flags.in_range(),
-                                is_contact: frame.flags.is_contact(),
+                                in_range: flags.in_range(),
+                                is_contact: flags.is_contact(),
+                            });
+                        }
+
+                        if has_pulse {
+                            self.send_shortcut(ShortcutWorkerEvent::StylusFlags {
+                                session_id: session_id.clone(),
+                                seq,
+                                flags,
                             });
                         }
 
@@ -737,16 +811,15 @@ impl IncomingEventSink for StylusInputPipeline {
                         });
                     }
                     Err(error) => {
-                        warn!(session_id = %shortcut_session_id, seq, error = %error, "failed to resolve active workspace for stylus frame");
+                        warn!(session_id = %session_id, seq, error = %error, "failed to resolve active workspace for stylus frame");
+                        if has_pulse {
+                            self.send_shortcut(ShortcutWorkerEvent::StylusFlags {
+                                session_id,
+                                seq,
+                                flags,
+                            });
+                        }
                     }
-                }
-
-                if has_pulse {
-                    self.send_shortcut(ShortcutWorkerEvent::StylusFlags {
-                        session_id: shortcut_session_id,
-                        seq,
-                        flags,
-                    });
                 }
             }
             IncomingEvent::Gesture {
@@ -802,6 +875,7 @@ struct StylusWorker {
     stream: Option<StylusStream>,
     ended_sessions: HashSet<String>,
     precise_anchor_corrector: PreciseAnchorCorrector,
+    smoother: StrokeSmoother,
 }
 
 impl StylusWorker {
@@ -820,10 +894,12 @@ impl StylusWorker {
             stream: None,
             ended_sessions: HashSet::new(),
             precise_anchor_corrector: PreciseAnchorCorrector::default(),
+            smoother: StrokeSmoother::default(),
         }
     }
 
     fn run(mut self, queue: Arc<RealtimeQueue<StylusWorkerEvent>>) {
+        crate::app::elevate_realtime_thread_priority();
         while let Some(event) = queue.recv() {
             match event {
                 StylusWorkerEvent::Stylus { session_id, sample } => {
@@ -870,39 +946,60 @@ impl StylusWorker {
         let mut frame = sample.frame;
         frame.event_type =
             contact_transition(frame.event_type, was_in_contact, frame.flags.is_contact());
+        self.metrics
+            .record_contact_kinematics(sample.monitor, &frame);
         if self
             .state
             .as_ref()
             .is_some_and(|active| active.session_id != session_id)
         {
             self.precise_anchor_corrector.reset();
+            self.smoother.reset();
         }
         let correction_enabled = self
             .input_processing_settings
             .precise_anchor_correction_enabled
             .load(Ordering::Acquire);
-        let corrector_before = self.precise_anchor_corrector.clone();
-        let drawn = self
+        let prepared_anchor = self
             .precise_anchor_corrector
-            .process(&frame, correction_enabled);
+            .prepare(&frame, correction_enabled);
+        let drawn = prepared_anchor.drawn;
+        let tablet_time = Duration::from_millis(frame.timestamp);
+        let mut next_smoother = self.smoother;
+        let smoothed = match frame.event_type {
+            StylusEventType::Down => next_smoother.anchor(drawn, tablet_time),
+            StylusEventType::Move if frame.flags.is_contact() => {
+                next_smoother.filter(drawn, tablet_time)
+            }
+            StylusEventType::Up => {
+                let point = next_smoother.filter(drawn, tablet_time);
+                next_smoother.reset();
+                point
+            }
+            StylusEventType::Move | StylusEventType::Cancel => {
+                next_smoother.reset();
+                NormalizedPoint::from_tablet(drawn)
+            }
+        };
         let pressure = self
             .pressure_settings
             .read()
             .map(|settings| settings.map_pressure(frame.pressure))
             .unwrap_or_else(|_| default_pressure(frame.pressure));
-        let command = pen_command(&sample.monitor, &frame, drawn, pressure, sampled_at);
+        let command = pen_command(sample.monitor, &frame, smoothed, pressure, sampled_at);
 
         let injection_started = self.metrics.injection_started();
-        let result = self.injector.inject(command.clone());
+        let result = self.injector.inject(command);
         self.metrics
             .record_injection(injection_started, result.is_ok());
 
         match result {
-            Ok(()) => self.record_command_state(&session_id, &command),
+            Ok(()) => {
+                self.precise_anchor_corrector.commit(prepared_anchor);
+                self.smoother = next_smoother;
+                self.record_command_state(&session_id, &command);
+            }
             Err(error) => {
-                // The sample was not drawn, so neither the contact change nor the landing it
-                // carried took place.
-                self.precise_anchor_corrector = corrector_before;
                 warn!(
                     session_id = %session_id,
                     seq = frame.seq,
@@ -950,6 +1047,8 @@ impl StylusWorker {
             return;
         }
         self.precise_anchor_corrector.clear_stroke();
+        self.smoother.reset();
+        self.metrics.reset_contact_tracking();
         let started = self.metrics.injection_started();
         let result = self.injector.inject(active.cancel_command());
         self.metrics.record_injection(started, result.is_ok());
@@ -960,13 +1059,22 @@ impl StylusWorker {
 
     fn handle_session_end(&mut self, session_id: String) {
         self.ended_sessions.insert(session_id.clone());
-        self.precise_anchor_corrector.reset();
-        if self
+        let ended_stream = self
             .stream
             .as_ref()
-            .is_some_and(|stream| stream.session_id == session_id)
-        {
+            .is_some_and(|stream| stream.session_id == session_id);
+        if ended_stream {
             self.stream = None;
+        }
+
+        let ended_active = self
+            .state
+            .as_ref()
+            .is_some_and(|active| active.session_id == session_id);
+        if ended_stream || ended_active {
+            self.precise_anchor_corrector.reset();
+            self.smoother.reset();
+            self.metrics.reset_contact_tracking();
         }
 
         let Some(active) = self.state.take() else {
@@ -1116,21 +1224,22 @@ fn has_shortcut_pulse(flags: StylusFlags) -> bool {
 }
 
 fn pen_command(
-    monitor: &MonitorInfo,
+    monitor: MonitorBounds,
     frame: &StylusFrame,
-    drawn: TabletPoint,
+    drawn: NormalizedPoint,
     pressure: u16,
     sampled_at: Instant,
 ) -> PenInjectionCommand {
     let in_range = frame.flags.in_range();
     let is_contact = frame.flags.is_contact();
-    let (x, y) = map_position(monitor, drawn);
+    let (x, y) = map_normalized_position(monitor, drawn);
+    let tablet = drawn.to_tablet();
 
     PenInjectionCommand {
         x,
         y,
-        tablet_x: drawn.x,
-        tablet_y: drawn.y,
+        tablet_x: tablet.x,
+        tablet_y: tablet.y,
         sampled_at,
         kind: map_command_kind(frame.event_type),
         in_range,
@@ -1143,10 +1252,14 @@ fn pen_command(
 
 /// Desktop position of a tablet point on the monitor, at sub-pixel precision. The tablet range
 /// spans the monitor from its first to its last pixel.
-fn map_position(monitor: &MonitorInfo, point: TabletPoint) -> (f64, f64) {
+fn map_position(monitor: MonitorBounds, point: TabletPoint) -> (f64, f64) {
+    map_normalized_position(monitor, NormalizedPoint::from_tablet(point))
+}
+
+fn map_normalized_position(monitor: MonitorBounds, point: NormalizedPoint) -> (f64, f64) {
     (
-        map_axis(point.x, monitor.pixel_width, monitor.virtual_left),
-        map_axis(point.y, monitor.pixel_height, monitor.virtual_top),
+        map_normalized_axis(point.x, monitor.pixel_width, monitor.virtual_left),
+        map_normalized_axis(point.y, monitor.pixel_height, monitor.virtual_top),
     )
 }
 
@@ -1174,9 +1287,9 @@ fn map_command_kind(event_type: StylusEventType) -> PenInjectionCommandKind {
     }
 }
 
-fn map_axis(value: u16, pixel_extent: u32, virtual_origin: i32) -> f64 {
+fn map_normalized_axis(normalized: f64, pixel_extent: u32, virtual_origin: i32) -> f64 {
     let span = f64::from(pixel_extent.saturating_sub(1));
-    f64::from(virtual_origin) + f64::from(value) * span / f64::from(LOGICAL_COORD_MAX)
+    f64::from(virtual_origin) + normalized * span
 }
 
 fn map_pressure(value: u16, is_contact: bool) -> u32 {
@@ -1208,7 +1321,7 @@ mod tests {
         protocol::{GestureFrame, GestureState, GestureType, StylusEventType, StylusFlags},
         shortcut::{KeyCode, MouseButton, ShortcutCommand, ShortcutExecutor},
         udp_ingest::IncomingEvent,
-        workspace::{MonitorId, WorkspaceSnapshot},
+        workspace::{MonitorId, MonitorInfo, WorkspaceSnapshot},
     };
 
     use super::*;
@@ -1397,9 +1510,8 @@ mod tests {
             sample: StylusSample {
                 frame,
                 monitor: test_workspace()
-                    .current_workspace()
-                    .expect("workspace should exist")
-                    .monitor,
+                    .current_monitor_bounds()
+                    .expect("workspace should exist"),
                 queued_at: None,
                 accepted_at: Instant::now(),
                 preempt_previous: false,
@@ -1806,15 +1918,14 @@ mod tests {
     #[test]
     fn maps_stylus_coordinates_to_virtual_screen_space() {
         let monitor = test_workspace()
-            .current_workspace()
-            .expect("workspace should exist")
-            .monitor;
+            .current_monitor_bounds()
+            .expect("workspace should exist");
 
         let point = |x, y| TabletPoint { x, y };
 
-        let origin = map_position(&monitor, point(0, 0));
-        let corner = map_position(&monitor, point(32_767, 32_767));
-        let center = map_position(&monitor, point(16_384, 16_384));
+        let origin = map_position(monitor, point(0, 0));
+        let corner = map_position(monitor, point(32_767, 32_767));
+        let center = map_position(monitor, point(16_384, 16_384));
 
         assert_eq!(origin, (100.0, 200.0));
         assert_eq!(corner, (2_019.0, 1_279.0));
@@ -1825,15 +1936,14 @@ mod tests {
     #[test]
     fn commands_keep_the_sub_pixel_position() {
         let monitor = test_workspace()
-            .current_workspace()
-            .expect("workspace should exist")
-            .monitor;
+            .current_monitor_bounds()
+            .expect("workspace should exist");
         let frame = stylus_frame(StylusEventType::Move, 0b0000_0011, 16_384, 16_384);
 
         let command = pen_command(
-            &monitor,
+            monitor,
             &frame,
-            TabletPoint::of(&frame),
+            NormalizedPoint::from_tablet(TabletPoint::of(&frame)),
             512,
             Instant::now(),
         );
@@ -1846,18 +1956,17 @@ mod tests {
     #[test]
     fn maps_pressure_and_tilt_into_windows_ranges() {
         let monitor = test_workspace()
-            .current_workspace()
-            .expect("workspace should exist")
-            .monitor;
+            .current_monitor_bounds()
+            .expect("workspace should exist");
         let mut frame = stylus_frame(StylusEventType::Move, 0b0000_0011, 100, 200);
         frame.pressure = 1.5;
         frame.tilt_x = 120_i8.saturating_sub(0);
         frame.tilt_y = -120_i8.saturating_add(0);
 
         let command = pen_command(
-            &monitor,
+            monitor,
             &frame,
-            TabletPoint::of(&frame),
+            NormalizedPoint::from_tablet(TabletPoint::of(&frame)),
             1024,
             Instant::now(),
         );
@@ -1918,18 +2027,19 @@ mod tests {
         drop(pipeline);
 
         let commands = injector.commands.lock().expect("injector should lock");
-        let drawn: Vec<_> = commands
-            .iter()
-            .map(|command| (command.kind, command.tablet_x))
-            .collect();
+        let kinds: Vec<_> = commands.iter().map(|command| command.kind).collect();
         assert_eq!(
-            drawn,
+            kinds,
             vec![
-                (PenInjectionCommandKind::Down, 1_000),
-                (PenInjectionCommandKind::Update, 1_200),
-                (PenInjectionCommandKind::Up, 1_200),
+                PenInjectionCommandKind::Down,
+                PenInjectionCommandKind::Update,
+                PenInjectionCommandKind::Up,
             ]
         );
+        assert_eq!(commands[0].tablet_x, 1_000);
+        assert!(commands[1].tablet_x > 1_000);
+        assert!(commands[2].tablet_x >= commands[1].tablet_x);
+        assert!(commands[2].tablet_x <= 1_200);
     }
 
     #[test]

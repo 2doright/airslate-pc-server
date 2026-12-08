@@ -3,7 +3,7 @@ use std::sync::{Arc, RwLock};
 use crate::{
     config::Config,
     error::AppError,
-    workspace::model::{ActiveWorkspace, MonitorInfo, WorkspaceSnapshot},
+    workspace::model::{ActiveWorkspace, MonitorBounds, MonitorInfo, WorkspaceSnapshot},
 };
 
 #[cfg(target_os = "linux")]
@@ -56,6 +56,16 @@ impl WorkspaceService {
             .map_err(|_| AppError::StatePoisoned("workspace_snapshot"))?
             .active_workspace
             .clone()
+            .ok_or_else(|| AppError::Workspace("no active workspace is available".to_string()))
+    }
+
+    pub fn current_monitor_bounds(&self) -> Result<MonitorBounds, AppError> {
+        self.snapshot
+            .read()
+            .map_err(|_| AppError::StatePoisoned("workspace_snapshot"))?
+            .active_workspace
+            .as_ref()
+            .map(|workspace| workspace.monitor.bounds())
             .ok_or_else(|| AppError::Workspace("no active workspace is available".to_string()))
     }
 

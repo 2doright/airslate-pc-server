@@ -941,11 +941,16 @@ impl UsbAccessoryService {
         );
         info!(connection_id, "formal USB session established");
         let mut reader = input.reader(IO_BUFFER_SIZE).with_read_timeout(READ_TIMEOUT);
+        let mut read_buffer = [0_u8; IO_BUFFER_SIZE];
 
         loop {
-            let bytes = read_next_packet(&mut reader, &mut packets, connection_id, &self.control)?;
-            let packet =
-                decode_packet(&bytes).map_err(|error| UsbError::Protocol(error.to_string()))?;
+            let packet = read_next_decoded_packet(
+                &mut reader,
+                &mut packets,
+                &mut read_buffer,
+                connection_id,
+                &self.control,
+            )?;
             match packet {
                 Packet::StylusFrame(frame) => {
                     let session_id = self.accept_frame(connection_id)?;
@@ -1272,26 +1277,26 @@ fn push_completion_and_take_packet(
     next_buffered_packet(packets)
 }
 
-fn read_next_packet<R: Read>(
+fn read_next_decoded_packet<R: Read>(
     reader: &mut R,
     packets: &mut PacketStream,
+    read_buffer: &mut [u8],
     connection_id: u64,
     control: &UsbSessionControl,
-) -> Result<Vec<u8>, UsbError> {
-    let mut buffer = [0_u8; IO_BUFFER_SIZE];
+) -> Result<Packet, UsbError> {
     loop {
         if control.is_cancelled(connection_id) {
             return Err(UsbError::Cancelled);
         }
-        if let Some(packet) = packets
-            .next_packet()
+        if let Some(bytes) = packets
+            .next_packet_slice()
             .map_err(|error| UsbError::Protocol(error.to_string()))?
         {
-            return Ok(packet);
+            return decode_packet(bytes).map_err(|error| UsbError::Protocol(error.to_string()));
         }
-        match reader.read(&mut buffer) {
+        match reader.read(read_buffer) {
             Ok(0) => return Err(UsbError::Disconnected),
-            Ok(read) => packets.push(&buffer[..read]),
+            Ok(read) => packets.push(&read_buffer[..read]),
             Err(error) if error.kind() == std::io::ErrorKind::TimedOut => continue,
             Err(error) => return Err(active_session_read_error(error)),
         }

@@ -5,29 +5,40 @@ use crate::protocol::{
     PROTOCOL_MAGIC, SESSION_DISCONNECT_SIZE, STYLUS_FRAME_SIZE,
 };
 
+const COMPACT_THRESHOLD: usize = 4 * 1024;
+
 #[derive(Debug, Default)]
 pub struct PacketStream {
     buffered: Vec<u8>,
+    read_offset: usize,
 }
 
 impl PacketStream {
     pub fn push(&mut self, bytes: &[u8]) {
+        if self.read_offset == self.buffered.len() {
+            self.buffered.clear();
+            self.read_offset = 0;
+        } else if self.read_offset >= COMPACT_THRESHOLD {
+            self.buffered.drain(..self.read_offset);
+            self.read_offset = 0;
+        }
         self.buffered.extend_from_slice(bytes);
     }
 
     pub(super) fn buffered_len(&self) -> usize {
-        self.buffered.len()
+        self.buffered.len() - self.read_offset
     }
 
-    pub fn next_packet(&mut self) -> Result<Option<Vec<u8>>, StreamError> {
-        if self.buffered.len() < 5 {
+    pub fn next_packet_slice(&mut self) -> Result<Option<&[u8]>, StreamError> {
+        let available = &self.buffered[self.read_offset..];
+        if available.len() < 5 {
             return Ok(None);
         }
-        let magic = u32::from_le_bytes(self.buffered[0..4].try_into().expect("four bytes"));
+        let magic = u32::from_le_bytes(available[0..4].try_into().expect("four bytes"));
         if magic != PROTOCOL_MAGIC {
             return Err(StreamError::InvalidMagic(magic));
         }
-        let packet_len = match self.buffered[4] {
+        let packet_len = match available[4] {
             1 => HANDSHAKE_REQUEST_SIZE,
             2 => HANDSHAKE_RESPONSE_SIZE,
             3 => HANDSHAKE_ERROR_SIZE,
@@ -36,10 +47,17 @@ impl PacketStream {
             6 => GESTURE_FRAME_SIZE,
             packet_type => return Err(StreamError::UnknownPacketType(packet_type)),
         };
-        if self.buffered.len() < packet_len {
+        if available.len() < packet_len {
             return Ok(None);
         }
-        Ok(Some(self.buffered.drain(..packet_len).collect()))
+        let start = self.read_offset;
+        let end = start + packet_len;
+        self.read_offset = end;
+        Ok(Some(&self.buffered[start..end]))
+    }
+
+    pub fn next_packet(&mut self) -> Result<Option<Vec<u8>>, StreamError> {
+        Ok(self.next_packet_slice()?.map(ToOwned::to_owned))
     }
 }
 
