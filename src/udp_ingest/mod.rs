@@ -75,6 +75,7 @@ impl UdpIngestService {
         }
     }
 
+    #[cfg(test)]
     pub fn process_datagram(&self, source_addr: SocketAddr, bytes: &[u8]) -> Option<IncomingEvent> {
         let (event, event_emitted) = self.parse_and_route(source_addr, bytes)?;
         if !event_emitted {

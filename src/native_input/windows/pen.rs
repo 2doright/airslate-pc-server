@@ -9,7 +9,7 @@ use std::{
 
 use windows::{
     Win32::{
-        Foundation::{ERROR_NOT_READY, HANDLE, HWND, POINT},
+        Foundation::{ERROR_NOT_READY, ERROR_NOT_SUPPORTED, HANDLE, HWND, POINT},
         Graphics::Gdi::{
             GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromPoint,
         },
@@ -102,6 +102,11 @@ struct V2Device {
     device_width: u32,
     device_height: u32,
     last_himetric: POINT,
+}
+
+enum V2CreateError {
+    NotSupported,
+    Other(AppError),
 }
 
 enum PenDevice {
@@ -222,21 +227,32 @@ impl WindowsPenInjector {
         let clock = PerformanceClock::new()?;
         let device = match load_create_synthetic_pointer_device2() {
             Some(create_fn) => match initial_monitor {
-                Some(monitor) => {
-                    let v2 = create_v2_device(create_fn, monitor)?;
-                    tracing::info!(
-                        backend = "synthetic_device_v2_himetric",
-                        pixel_width = monitor.pixel_width,
-                        pixel_height = monitor.pixel_height,
-                        device_width = v2.device_width,
-                        device_height = v2.device_height,
-                        "initialized Windows synthetic pen device"
-                    );
-                    PenDevice::V2 {
-                        create_fn,
-                        active: Some(v2),
+                Some(monitor) => match create_v2_device(create_fn, monitor) {
+                    Ok(v2) => {
+                        tracing::info!(
+                            backend = "synthetic_device_v2_himetric",
+                            pixel_width = monitor.pixel_width,
+                            pixel_height = monitor.pixel_height,
+                            device_width = v2.device_width,
+                            device_height = v2.device_height,
+                            "initialized Windows synthetic pen device"
+                        );
+                        PenDevice::V2 {
+                            create_fn,
+                            active: Some(v2),
+                        }
                     }
-                }
+                    Err(V2CreateError::NotSupported) => {
+                        let v1 = create_v1_device()?;
+                        tracing::info!(
+                            backend = "synthetic_device_v1_pixel",
+                            reason = "v2_not_supported",
+                            "initialized Windows synthetic pen device"
+                        );
+                        PenDevice::V1(v1)
+                    }
+                    Err(V2CreateError::Other(error)) => return Err(error),
+                },
                 None => {
                     tracing::info!(
                         backend = "synthetic_device_v2_himetric",
@@ -252,6 +268,7 @@ impl WindowsPenInjector {
                 let v1 = create_v1_device()?;
                 tracing::info!(
                     backend = "synthetic_device_v1_pixel",
+                    reason = "v2_unavailable",
                     "initialized Windows synthetic pen device"
                 );
                 PenDevice::V1(v1)
@@ -327,6 +344,7 @@ impl PenInjector for WindowsPenInjector {
             .map_err(|_| AppError::StatePoisoned("windows_pen_state"))?;
         let state = &mut *guard;
 
+        let mut use_v1_device = false;
         if let PenDevice::V2 { create_fn, active } = &mut state.device {
             if let Some(current) = active.as_ref()
                 && current.monitor != command.monitor
@@ -361,19 +379,36 @@ impl PenInjector for WindowsPenInjector {
             }
 
             if active.is_none() {
-                let created = create_v2_device(*create_fn, command.monitor)?;
-                tracing::info!(
-                    backend = "synthetic_device_v2_himetric",
-                    pixel_width = command.monitor.pixel_width,
-                    pixel_height = command.monitor.pixel_height,
-                    device_width = created.device_width,
-                    device_height = created.device_height,
-                    "bound Windows synthetic pen device to monitor"
-                );
-                *active = Some(created);
+                match create_v2_device(*create_fn, command.monitor) {
+                    Ok(created) => {
+                        tracing::info!(
+                            backend = "synthetic_device_v2_himetric",
+                            pixel_width = command.monitor.pixel_width,
+                            pixel_height = command.monitor.pixel_height,
+                            device_width = created.device_width,
+                            device_height = created.device_height,
+                            "bound Windows synthetic pen device to monitor"
+                        );
+                        *active = Some(created);
+                    }
+                    Err(V2CreateError::NotSupported) => {
+                        use_v1_device = true;
+                    }
+                    Err(V2CreateError::Other(error)) => return Err(error),
+                }
             }
         } else if state.lifecycle.should_skip(&command) {
             return Ok(());
+        }
+
+        if use_v1_device {
+            let v1 = create_v1_device()?;
+            tracing::info!(
+                backend = "synthetic_device_v1_pixel",
+                reason = "v2_not_supported",
+                "initialized Windows synthetic pen device"
+            );
+            state.device = PenDevice::V1(v1);
         }
 
         let pointer_flags = state.lifecycle.pointer_flags(&command);
@@ -446,9 +481,9 @@ fn create_v1_device() -> Result<OwnedSyntheticDevice, AppError> {
 fn create_v2_device(
     create_fn: CreateSyntheticPointerDevice2Fn,
     monitor: MonitorBounds,
-) -> Result<V2Device, AppError> {
+) -> Result<V2Device, V2CreateError> {
     let (device_width, device_height) = himetric_device_extent(monitor);
-    let h_monitor = monitor_handle_for_bounds(monitor)?;
+    let h_monitor = monitor_handle_for_bounds(monitor).map_err(V2CreateError::Other)?;
     let params = SyntheticDeviceCreationParams {
         pointer_type: PT_PEN,
         max_count: 1,
@@ -463,7 +498,11 @@ fn create_v2_device(
     // initialized `SYNTHETIC_DEVICE_CREATION_PARAMS` valid for the call duration.
     let handle = unsafe { create_fn(&params) };
     if handle.0.is_null() {
-        return Err(WindowsError::from_thread().into());
+        let error = WindowsError::from_thread();
+        if error.code() == ERROR_NOT_SUPPORTED.to_hresult() {
+            return Err(V2CreateError::NotSupported);
+        }
+        return Err(V2CreateError::Other(error.into()));
     }
 
     Ok(V2Device {
