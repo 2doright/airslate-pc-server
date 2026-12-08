@@ -122,15 +122,11 @@ impl HoverTrail {
         self.observations.clear();
     }
 
-    /// Forgets hover timed on a tablet clock that has since restarted.
-    fn follow_clock(&mut self, now: Duration) {
-        if self
-            .observations
+    /// Reports whether the tablet clock restarted since the last hover observation.
+    fn is_clock_restarted(&self, now: Duration) -> bool {
+        self.observations
             .back()
             .is_some_and(|last| last.sampled_at > now)
-        {
-            self.observations.clear();
-        }
     }
 
     fn landing(&self, down_at: Duration, contact: TabletPoint) -> Landing {
@@ -288,38 +284,84 @@ fn shift_axis(value: u16, offset: i32) -> u16 {
         .expect("clamped logical coordinate fits in u16")
 }
 
+/// Prepared pen-down correction ready to commit once injection succeeds.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PreparedAnchor {
+    pub(super) drawn: TabletPoint,
+    commit: AnchorCommit,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum AnchorCommit {
+    None,
+    ClearHover,
+    Reset,
+    Hover {
+        sampled_at: Duration,
+        point: TabletPoint,
+        clear_first: bool,
+    },
+    Down {
+        seq: u32,
+        landing: Landing,
+    },
+    Up {
+        sampled_at: Duration,
+        point: TabletPoint,
+        clear_first: bool,
+    },
+}
+
 /// Moves a stroke that was aimed with the hover cursor so it starts where the cursor was held.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub(super) struct PreciseAnchorCorrector {
     hover_trail: HoverTrail,
     stroke_offset: Option<StrokeOffset>,
 }
 
 impl PreciseAnchorCorrector {
-    /// Tablet position at which the sample is drawn. Dwell and descent are measured on the
-    /// tablet clock, which transport delays cannot stretch.
-    pub(super) fn process(&mut self, frame: &StylusFrame, enabled: bool) -> TabletPoint {
+    /// Computes where the sample should be drawn without mutating state until injection succeeds.
+    /// Dwell and descent are measured on the tablet clock, which transport delays cannot stretch.
+    pub(super) fn prepare(&self, frame: &StylusFrame, enabled: bool) -> PreparedAnchor {
         let point = TabletPoint::of(frame);
         let sampled_at = Duration::from_millis(frame.timestamp);
         if !enabled {
-            self.reset();
-            return point;
+            return PreparedAnchor {
+                drawn: point,
+                commit: AnchorCommit::Reset,
+            };
         }
-        self.hover_trail.follow_clock(sampled_at);
+        let clock_restarted = self.hover_trail.is_clock_restarted(sampled_at);
 
         let in_range = frame.flags.in_range();
         let is_contact = frame.flags.is_contact();
         if frame.event_type == StylusEventType::Move && in_range && !is_contact {
-            self.stroke_offset = None;
-            self.hover_trail.observe(sampled_at, point);
-            return point;
+            return PreparedAnchor {
+                drawn: point,
+                commit: AnchorCommit::Hover {
+                    sampled_at,
+                    point,
+                    clear_first: clock_restarted,
+                },
+            };
         }
 
         if frame.event_type == StylusEventType::Down && is_contact {
-            let landing = self.hover_trail.landing(sampled_at, point);
-            landing.log(frame.seq);
-            self.stroke_offset = landing.stroke_offset();
-            self.hover_trail.clear();
+            let landing = if clock_restarted {
+                Landing::Unaimed
+            } else {
+                self.hover_trail.landing(sampled_at, point)
+            };
+            let drawn = landing
+                .stroke_offset()
+                .map_or(point, |offset| offset.remove_from(point));
+            return PreparedAnchor {
+                drawn,
+                commit: AnchorCommit::Down {
+                    seq: frame.seq,
+                    landing,
+                },
+            };
         }
 
         let drawn = match self.stroke_offset {
@@ -335,15 +377,64 @@ impl PreciseAnchorCorrector {
             _ => point,
         };
 
-        if frame.event_type == StylusEventType::Cancel || (!in_range && !is_contact) {
-            self.reset();
+        let commit = if frame.event_type == StylusEventType::Cancel || (!in_range && !is_contact) {
+            AnchorCommit::Reset
         } else if frame.event_type == StylusEventType::Up {
-            self.stroke_offset = None;
-            // A lift inside hover range is where the cursor starts hovering again.
-            self.hover_trail.observe(sampled_at, point);
-        }
+            AnchorCommit::Up {
+                sampled_at,
+                point,
+                clear_first: clock_restarted,
+            }
+        } else if clock_restarted {
+            AnchorCommit::ClearHover
+        } else {
+            AnchorCommit::None
+        };
 
-        drawn
+        PreparedAnchor { drawn, commit }
+    }
+
+    pub(super) fn commit(&mut self, prepared: PreparedAnchor) {
+        match prepared.commit {
+            AnchorCommit::None => {}
+            AnchorCommit::ClearHover => self.hover_trail.clear(),
+            AnchorCommit::Reset => self.reset(),
+            AnchorCommit::Hover {
+                sampled_at,
+                point,
+                clear_first,
+            } => {
+                if clear_first {
+                    self.hover_trail.clear();
+                }
+                self.stroke_offset = None;
+                self.hover_trail.observe(sampled_at, point);
+            }
+            AnchorCommit::Down { seq, landing } => {
+                landing.log(seq);
+                self.stroke_offset = landing.stroke_offset();
+                self.hover_trail.clear();
+            }
+            AnchorCommit::Up {
+                sampled_at,
+                point,
+                clear_first,
+            } => {
+                if clear_first {
+                    self.hover_trail.clear();
+                }
+                self.stroke_offset = None;
+                // A lift inside hover range is where the cursor starts hovering again.
+                self.hover_trail.observe(sampled_at, point);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn process(&mut self, frame: &StylusFrame, enabled: bool) -> TabletPoint {
+        let prepared = self.prepare(frame, enabled);
+        self.commit(prepared);
+        prepared.drawn
     }
 
     pub(super) fn reset(&mut self) {

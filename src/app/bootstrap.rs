@@ -12,3 +12,20 @@ pub fn validate() -> Result<(), AppError> {
 
     Ok(())
 }
+
+#[cfg(windows)]
+pub fn elevate_realtime_thread_priority() {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+    };
+
+    // SAFETY: `GetCurrentThread` returns a valid pseudo-handle for the calling thread,
+    // and `THREAD_PRIORITY_HIGHEST` is a valid Win32 priority constant.
+    let result = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+    if let Err(error) = result {
+        tracing::warn!(error = %error, "failed to raise realtime input thread priority");
+    }
+}
+
+#[cfg(not(windows))]
+pub fn elevate_realtime_thread_priority() {}

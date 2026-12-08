@@ -65,11 +65,30 @@ impl UdpIngestService {
         let mut buffer = [0_u8; MAX_PACKET_SIZE];
         loop {
             let (len, source_addr) = socket.recv_from(&mut buffer)?;
-            self.process_datagram(source_addr, &buffer[..len]);
+            self.dispatch_datagram(source_addr, &buffer[..len]);
         }
     }
 
+    fn dispatch_datagram(&self, source_addr: SocketAddr, bytes: &[u8]) {
+        if let Some((event, false)) = self.parse_and_route(source_addr, bytes) {
+            self.lifecycle.emit_incoming(event);
+        }
+    }
+
+    #[cfg(test)]
     pub fn process_datagram(&self, source_addr: SocketAddr, bytes: &[u8]) -> Option<IncomingEvent> {
+        let (event, event_emitted) = self.parse_and_route(source_addr, bytes)?;
+        if !event_emitted {
+            self.lifecycle.emit_incoming(event.clone());
+        }
+        Some(event)
+    }
+
+    fn parse_and_route(
+        &self,
+        source_addr: SocketAddr,
+        bytes: &[u8],
+    ) -> Option<(IncomingEvent, bool)> {
         let SocketAddr::V4(source_addr) = source_addr else {
             warn!(source = %source_addr, "ignored non-ipv4 udp packet");
             return None;
@@ -98,11 +117,7 @@ impl UdpIngestService {
             }
         };
 
-        if !event_emitted && let Some(event) = event.clone() {
-            self.lifecycle.emit_incoming(event);
-        }
-
-        event
+        event.map(|event| (event, event_emitted))
     }
 
     fn handle_stylus_frame(

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- add a "Stroke smoothing" toggle on the Pen page (off by default) using an isotropic speed-adaptive One Euro Filter driven by tablet timestamps for contact strokes, suppressing low-speed wobble while keeping hover, aim, and pen-down landings untouched
+- use Windows 11 `CreateSyntheticPointerDevice2` with `SDCO_PHYSICAL_SIZE` and `ptHimetricLocation` bound to the target monitor for 1/16-pixel sub-pixel pen input (keeping whole-pixel `CreateSyntheticPointerDevice` on Windows 10), alongside stricter Win32 pointer lifecycle flags, future-timestamp clamping, `ERROR_NOT_READY` retries, and smooth `SampleClock` latency-floor slewing
+- raise Windows realtime ingest/injection thread priority and remove per-frame heap allocations across USB framing, UDP dispatch, workspace bounds lookup, and smart pen-down commit
 - bring back the USB icon on the wired connection tile in place of the generic plug
 - give the tray its own icon whose tile reaches the edges and whose "A" fills about 86% of it,
   instead of the app icon with its margins, so it no longer looks small next to other tray icons

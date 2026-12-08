@@ -6,6 +6,7 @@ import {
   setPointerOutput,
   setPreciseAnchorCorrectionEnabled,
   setPreemptPreviousStroke,
+  setStrokeSmoothingEnabled,
   type AppBootstrapDto,
   type HoverMovePolicyLevel,
 } from '../lib/tauri';
@@ -50,6 +51,18 @@ export function PenPage(props: {
                 checked={data.preciseAnchorCorrectionEnabled}
                 disabled={busyKey === 'precise-anchor-correction'}
                 onChange={(enabled) => void runAction('precise-anchor-correction', () => setPreciseAnchorCorrectionEnabled(enabled))}
+              />
+            )}
+          />
+          <Row
+            title="笔迹平滑"
+            description="对接触笔迹启用速度自适应滤波，抑制起笔与慢画微抖，快速排线时保持低延迟跟踪；不影响悬停光标与落笔定位。"
+            control={(
+              <Switch
+                ariaLabel="笔迹平滑"
+                checked={data.strokeSmoothingEnabled}
+                disabled={busyKey === 'stroke-smoothing'}
+                onChange={(enabled) => void runAction('stroke-smoothing', () => setStrokeSmoothingEnabled(enabled))}
               />
             )}
           />

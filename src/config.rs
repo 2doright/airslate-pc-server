@@ -229,6 +229,7 @@ pub struct Config {
     pub hover_move_policy: HoverMovePolicy,
     pub preempt_previous_stroke: bool,
     pub precise_anchor_correction_enabled: bool,
+    pub stroke_smoothing_enabled: bool,
     pub pointer_output: PointerOutput,
     pub update_channel: UpdateChannel,
     pub wired_connection_enabled: bool,
@@ -254,6 +255,7 @@ impl Default for Config {
             hover_move_policy: HoverMovePolicy::default(),
             preempt_previous_stroke: false,
             precise_anchor_correction_enabled: false,
+            stroke_smoothing_enabled: false,
             pointer_output: PointerOutput::default(),
             update_channel: UpdateChannel::default(),
             wired_connection_enabled: true,
@@ -523,6 +525,31 @@ mod tests {
         let restored = toml::from_str::<Config>(&old_raw).expect("old config should deserialize");
 
         assert!(!restored.precise_anchor_correction_enabled);
+    }
+
+    #[test]
+    fn stroke_smoothing_defaults_off_and_round_trips() {
+        let defaults = Config::default();
+        assert!(!defaults.stroke_smoothing_enabled);
+
+        let mut configured = defaults;
+        configured.stroke_smoothing_enabled = true;
+        let raw = toml::to_string(&configured).expect("config should serialize");
+        let restored = toml::from_str::<Config>(&raw).expect("config should deserialize");
+
+        assert!(restored.stroke_smoothing_enabled);
+    }
+
+    #[test]
+    fn old_config_leaves_stroke_smoothing_disabled() {
+        let config = Config::default();
+        let raw = toml::to_string_pretty(&config).expect("config should serialize");
+        let mut table = toml::from_str::<toml::Table>(&raw).expect("config should be a table");
+        table.remove("stroke_smoothing_enabled");
+        let old_raw = toml::to_string(&table).expect("old config should serialize");
+        let restored = toml::from_str::<Config>(&old_raw).expect("old config should deserialize");
+
+        assert!(!restored.stroke_smoothing_enabled);
     }
 
     #[test]

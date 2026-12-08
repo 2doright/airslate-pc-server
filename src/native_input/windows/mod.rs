@@ -9,7 +9,7 @@ use crate::{
     error::AppError,
     input_pipeline::{PenInjectionCommand, PenInjectionCommandKind, PenInjector},
     shortcut::ShortcutExecutor,
-    workspace::WorkspaceService,
+    workspace::{MonitorBounds, WorkspaceService},
 };
 
 mod mouse;
@@ -17,9 +17,10 @@ mod pen;
 mod shortcut;
 
 pub(super) fn create_pen_injector(
+    workspace: &WorkspaceService,
     input_processing_settings: SharedInputProcessingSettings,
 ) -> Result<Arc<dyn PenInjector>, AppError> {
-    let injector = WindowsPointerInjector::new(input_processing_settings)?;
+    let injector = WindowsPointerInjector::new(workspace.clone(), input_processing_settings)?;
     Ok(Arc::new(injector))
 }
 
@@ -52,14 +53,16 @@ trait PointerBackendFactory: Send + Sync {
     fn create_mouse(&self) -> Self::Mouse;
 }
 
-struct Win32PointerBackendFactory;
+struct Win32PointerBackendFactory {
+    workspace: WorkspaceService,
+}
 
 impl PointerBackendFactory for Win32PointerBackendFactory {
     type Pen = pen::WindowsPenInjector;
     type Mouse = mouse::WindowsMouseInjector;
 
     fn create_pen(&self) -> Result<Self::Pen, AppError> {
-        pen::WindowsPenInjector::new()
+        pen::WindowsPenInjector::new(self.workspace.current_monitor_bounds().ok())
     }
 
     fn create_mouse(&self) -> Self::Mouse {
@@ -73,6 +76,7 @@ struct ActivePenContext {
     y: f64,
     tablet_x: u16,
     tablet_y: u16,
+    monitor: MonitorBounds,
 }
 
 impl ActivePenContext {
@@ -82,6 +86,7 @@ impl ActivePenContext {
             y: self.y,
             tablet_x: self.tablet_x,
             tablet_y: self.tablet_y,
+            monitor: self.monitor,
             sampled_at: Instant::now(),
             kind: PenInjectionCommandKind::Cancel,
             in_range: false,
@@ -108,8 +113,11 @@ struct WindowsPointerInjector<F: PointerBackendFactory = Win32PointerBackendFact
 }
 
 impl WindowsPointerInjector {
-    fn new(settings: SharedInputProcessingSettings) -> Result<Self, AppError> {
-        Self::with_factory(settings, Win32PointerBackendFactory)
+    fn new(
+        workspace: WorkspaceService,
+        settings: SharedInputProcessingSettings,
+    ) -> Result<Self, AppError> {
+        Self::with_factory(settings, Win32PointerBackendFactory { workspace })
     }
 }
 
@@ -210,6 +218,7 @@ fn next_active_pen_context(command: &PenInjectionCommand) -> Option<ActivePenCon
         y: command.y,
         tablet_x: command.tablet_x,
         tablet_y: command.tablet_y,
+        monitor: command.monitor,
     })
 }
 
@@ -360,6 +369,12 @@ mod tests {
             y: f64::from(y),
             tablet_x: 16_000,
             tablet_y: 10_000,
+            monitor: MonitorBounds {
+                pixel_width: 1920,
+                pixel_height: 1080,
+                virtual_left: 0,
+                virtual_top: 0,
+            },
             sampled_at: Instant::now(),
             kind,
             in_range,

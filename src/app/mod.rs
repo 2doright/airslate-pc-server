@@ -2,6 +2,8 @@ mod bootstrap;
 pub(crate) mod lifecycle;
 pub(crate) mod state;
 
+pub(crate) use self::bootstrap::elevate_realtime_thread_priority;
+
 use std::{path::PathBuf, sync::Arc, thread};
 
 use tracing::info;
@@ -111,6 +113,7 @@ pub fn start_services(context: &AppContext) -> Result<(), AppError> {
     );
 
     let _udp_thread = thread::spawn(move || {
+        elevate_realtime_thread_priority();
         if let Err(error) = udp_ingest.run() {
             tracing::warn!(error = %error, "udp ingest service stopped");
         }
@@ -120,7 +123,10 @@ pub fn start_services(context: &AppContext) -> Result<(), AppError> {
             tracing::warn!(error = %error, "handshake service stopped");
         }
     });
-    let _usb_thread = thread::spawn(move || usb_accessory.run());
+    let _usb_thread = thread::spawn(move || {
+        elevate_realtime_thread_priority();
+        usb_accessory.run();
+    });
 
     Ok(())
 }
