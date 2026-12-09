@@ -230,6 +230,14 @@ pub fn set_stroke_smoothing_enabled(
     state: State<'_, AppContext>,
     enabled: bool,
 ) -> Result<(), String> {
+    if enabled
+        && !state
+            .runtime
+            .input_processing_settings()
+            .stroke_smoothing_supported()
+    {
+        return Err("当前系统已支持高精度笔输入，无需开启笔迹平滑".to_string());
+    }
     state
         .runtime
         .set_stroke_smoothing_enabled(enabled)
@@ -466,7 +474,7 @@ fn parse_pointer_output(output: &str) -> Result<PointerOutput, String> {
     };
     #[cfg(not(windows))]
     if parsed == PointerOutput::Mouse {
-        return Err("鼠标输出兼容模式仅支持 Windows 平台".to_string());
+        return Err("鼠标输出模式仅支持 Windows 平台".to_string());
     }
     Ok(parsed)
 }

@@ -76,6 +76,7 @@ export interface AppBootstrapDto {
   preemptPreviousStroke: boolean;
   preciseAnchorCorrectionEnabled: boolean;
   strokeSmoothingEnabled: boolean;
+  strokeSmoothingSupported: boolean;
   pointerOutput: PointerOutput;
   pointerOutputSupported: boolean;
   wiredConnectionEnabled: boolean;

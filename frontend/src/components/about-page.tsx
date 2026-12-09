@@ -18,7 +18,7 @@ const COMMUNITY_LINKS = [
 const CREDITS = [
   { user: 'Hibanaw', contribution: '为 macOS 平台提供基本支持', pull: 6 },
   { user: 'octopustank', contribution: '为 Linux 平台提供基本支持', pull: 78 },
-  { user: 'HechaoYannet', contribution: '为 Windows 平台提供鼠标输出兼容模式', pull: 99 },
+  { user: 'HechaoYannet', contribution: '为 Windows 平台提供鼠标输出模式', pull: 99 },
 ];
 
 export function hasAvailableUpdate(updater: AppUpdaterState) {

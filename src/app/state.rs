@@ -30,6 +30,7 @@ pub struct InputProcessingSettings {
     pub preempt_previous_stroke: AtomicBool,
     pub precise_anchor_correction_enabled: AtomicBool,
     pub stroke_smoothing_enabled: AtomicBool,
+    pub stroke_smoothing_supported: AtomicBool,
     pub pointer_output: AtomicU8,
 }
 
@@ -46,6 +47,7 @@ impl InputProcessingSettings {
                 config.precise_anchor_correction_enabled,
             ),
             stroke_smoothing_enabled: AtomicBool::new(config.stroke_smoothing_enabled),
+            stroke_smoothing_supported: AtomicBool::new(false),
             pointer_output: AtomicU8::new(config.pointer_output.as_u8()),
         }
     }
@@ -58,6 +60,15 @@ impl InputProcessingSettings {
 
     pub fn set_pointer_output(&self, output: PointerOutput) {
         self.pointer_output.store(output.as_u8(), Ordering::Release);
+    }
+
+    pub fn stroke_smoothing_supported(&self) -> bool {
+        self.stroke_smoothing_supported.load(Ordering::Acquire)
+    }
+
+    pub fn set_stroke_smoothing_supported(&self, supported: bool) {
+        self.stroke_smoothing_supported
+            .store(supported, Ordering::Release);
     }
 }
 

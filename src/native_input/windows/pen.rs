@@ -2,7 +2,7 @@ use std::{
     ffi::c_void,
     sync::{
         Mutex,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -219,6 +219,7 @@ struct WindowsPenState {
 pub(super) struct WindowsPenInjector {
     frame_id: AtomicU32,
     clock: PerformanceClock,
+    subpixel_supported: AtomicBool,
     state: Mutex<WindowsPenState>,
 }
 
@@ -275,15 +276,28 @@ impl WindowsPenInjector {
             }
         };
 
+        let subpixel_supported = matches!(device, PenDevice::V2 { .. });
+
         Ok(Self {
             frame_id: AtomicU32::new(0),
             clock,
+            subpixel_supported: AtomicBool::new(subpixel_supported),
             state: Mutex::new(WindowsPenState {
                 device,
                 last_timestamp: 0,
                 lifecycle: PenLifecycleState::default(),
             }),
         })
+    }
+
+    pub(super) fn probe_subpixel_support(initial_monitor: Option<MonitorBounds>) -> bool {
+        let Some(create_fn) = load_create_synthetic_pointer_device2() else {
+            return false;
+        };
+        let Some(monitor) = initial_monitor else {
+            return true;
+        };
+        create_v2_device(create_fn, monitor).is_ok()
     }
 
     fn resolve_timestamp(&self, sampled_at: Instant, last: u64) -> Result<u64, AppError> {
@@ -409,6 +423,7 @@ impl PenInjector for WindowsPenInjector {
                 "initialized Windows synthetic pen device"
             );
             state.device = PenDevice::V1(v1);
+            self.subpixel_supported.store(false, Ordering::Release);
         }
 
         let pointer_flags = state.lifecycle.pointer_flags(&command);
@@ -459,6 +474,10 @@ impl PenInjector for WindowsPenInjector {
             current.last_himetric = himetric;
         }
         Ok(())
+    }
+
+    fn supports_subpixel(&self) -> bool {
+        self.subpixel_supported.load(Ordering::Acquire)
     }
 }
 
