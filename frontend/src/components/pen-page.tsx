@@ -54,33 +54,37 @@ export function PenPage(props: {
               />
             )}
           />
-          <Row
-            title="笔迹平滑"
-            description="对接触笔迹启用速度自适应滤波，抑制起笔与慢画微抖，快速排线时保持低延迟跟踪；不影响悬停光标与落笔定位。"
-            control={(
-              <Switch
-                ariaLabel="笔迹平滑"
-                checked={data.strokeSmoothingEnabled}
-                disabled={busyKey === 'stroke-smoothing'}
-                onChange={(enabled) => void runAction('stroke-smoothing', () => setStrokeSmoothingEnabled(enabled))}
-              />
-            )}
-          />
-          {data.pointerOutputSupported ? (
+          {data.strokeSmoothingSupported ? (
             <Row
-              title="鼠标输出兼容模式"
+              title="笔迹平滑"
+              description="对接触笔迹启用速度自适应滤波，抑制起笔与慢画微抖，快速排线时保持低延迟跟踪；不影响悬停光标与落笔定位。"
+              control={(
+                <Switch
+                  ariaLabel="笔迹平滑"
+                  checked={data.strokeSmoothingEnabled}
+                  disabled={busyKey === 'stroke-smoothing'}
+                  onChange={(enabled) => void runAction('stroke-smoothing', () => setStrokeSmoothingEnabled(enabled))}
+                />
+              )}
+            />
+          ) : null}
+        </Card>
+        {data.pointerOutputSupported ? (
+          <Card className="list">
+            <Row
+              title="鼠标输出模式"
               description="部分应用只读取鼠标事件，无法接收 Windows Ink 笔输入。开启后改用绝对坐标鼠标事件，立即生效；开启期间压感不可用。"
               control={(
                 <Switch
-                  ariaLabel="鼠标输出兼容模式"
+                  ariaLabel="鼠标输出模式"
                   checked={data.pointerOutput === 'mouse'}
                   disabled={busyKey === 'pointer-output'}
                   onChange={(enabled) => void runAction('pointer-output', () => setPointerOutput(enabled ? 'mouse' : 'pen'))}
                 />
               )}
             />
-          ) : null}
-        </Card>
+          </Card>
+        ) : null}
       </Section>
 
       <Section title="降低延迟" description="在高频连续输入时，按需减少积压或优先处理新笔迹。">

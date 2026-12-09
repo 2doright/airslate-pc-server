@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- only expose and run the Pen page's "Stroke smoothing" toggle on whole-pixel Windows pen backends, hiding and bypassing it automatically on sub-pixel backends (Windows 11 v2, macOS, and Linux)
+- rename "鼠标输出兼容模式" to "鼠标输出模式" and place it in its own card under Pen input, separate from pen-stroke calibration and smoothing
 - add a "Stroke smoothing" toggle on the Pen page (off by default) using an isotropic speed-adaptive One Euro Filter driven by tablet timestamps for contact strokes, suppressing low-speed wobble while keeping hover, aim, and pen-down landings untouched
 - use Windows 11 `CreateSyntheticPointerDevice2` with `SDCO_PHYSICAL_SIZE` and `ptHimetricLocation` bound to the target monitor for 1/16-pixel sub-pixel pen input (keeping whole-pixel `CreateSyntheticPointerDevice` on Windows 10), alongside stricter Win32 pointer lifecycle flags, future-timestamp clamping, `ERROR_NOT_READY` retries, and smooth `SampleClock` latency-floor slewing
 - raise Windows realtime ingest/injection thread priority and remove per-frame heap allocations across USB framing, UDP dispatch, workspace bounds lookup, and smart pen-down commit

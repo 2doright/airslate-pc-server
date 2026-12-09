@@ -39,6 +39,11 @@ const WINDOWS_TILT_MAX: i32 = 90;
 
 pub trait PenInjector: Send + Sync {
     fn inject(&self, command: PenInjectionCommand) -> Result<(), AppError>;
+
+    /// Reports whether the active pen backend preserves sub-pixel coordinates.
+    fn supports_subpixel(&self) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -974,10 +979,11 @@ impl StylusWorker {
             .precise_anchor_corrector
             .prepare(&frame, correction_enabled);
         let drawn = prepared_anchor.drawn;
-        let smoothing_enabled = self
-            .input_processing_settings
-            .stroke_smoothing_enabled
-            .load(Ordering::Acquire);
+        let smoothing_enabled = !self.injector.supports_subpixel()
+            && self
+                .input_processing_settings
+                .stroke_smoothing_enabled
+                .load(Ordering::Acquire);
         let tablet_time = Duration::from_millis(frame.timestamp);
         let mut next_smoother = self.smoother;
         let smoothed = if !smoothing_enabled {
@@ -1347,9 +1353,27 @@ mod tests {
 
     use super::*;
 
-    #[derive(Default)]
     struct RecordingInjector {
         commands: Mutex<Vec<PenInjectionCommand>>,
+        subpixel: bool,
+    }
+
+    impl Default for RecordingInjector {
+        fn default() -> Self {
+            Self {
+                commands: Mutex::new(Vec::new()),
+                subpixel: true,
+            }
+        }
+    }
+
+    impl RecordingInjector {
+        fn whole_pixel() -> Self {
+            Self {
+                commands: Mutex::new(Vec::new()),
+                subpixel: false,
+            }
+        }
     }
 
     #[derive(Default)]
@@ -1382,6 +1406,10 @@ mod tests {
                 .expect("injector should lock")
                 .push(command);
             Ok(())
+        }
+
+        fn supports_subpixel(&self) -> bool {
+            self.subpixel
         }
     }
 
@@ -2063,8 +2091,8 @@ mod tests {
     }
 
     #[test]
-    fn stroke_smoothing_filters_contact_moves_only_when_enabled() {
-        let injector = Arc::new(RecordingInjector::default());
+    fn stroke_smoothing_filters_contact_moves_only_on_whole_pixel_backends_when_enabled() {
+        let injector = Arc::new(RecordingInjector::whole_pixel());
         let settings = Arc::new(crate::app::state::InputProcessingSettings::default());
         let pipeline = StylusInputPipeline::new_with_settings(
             test_workspace(),
@@ -2113,6 +2141,35 @@ mod tests {
         let all_commands = wait_for_commands(&injector, 7);
         assert_eq!(all_commands[5].tablet_x, 2_000);
         assert_eq!(all_commands[6].tablet_x, 2_050);
+    }
+
+    #[test]
+    fn stroke_smoothing_is_bypassed_when_backend_supports_subpixel() {
+        let injector = Arc::new(RecordingInjector::default());
+        let settings = Arc::new(crate::app::state::InputProcessingSettings::default());
+        settings
+            .stroke_smoothing_enabled
+            .store(true, Ordering::Release);
+        let pipeline = StylusInputPipeline::new_with_settings(
+            test_workspace(),
+            injector.clone(),
+            Arc::new(RecordingShortcutExecutor::default()),
+            test_pressure_settings(),
+            test_shortcut_profile(),
+            crate::shortcut::null_radial_menu_overlay(),
+            settings,
+        );
+
+        let mut down = stylus_frame(StylusEventType::Down, 0b0000_0011, 1_000, 1_000);
+        down.timestamp = 12;
+        let mut movement = stylus_frame(StylusEventType::Move, 0b0000_0011, 1_020, 1_000);
+        movement.timestamp = 14;
+        emit_stylus(&pipeline, down);
+        emit_stylus(&pipeline, movement);
+
+        let commands = wait_for_commands(&injector, 2);
+        assert_eq!(commands[0].tablet_x, 1_000);
+        assert_eq!(commands[1].tablet_x, 1_020);
     }
 
     #[test]
