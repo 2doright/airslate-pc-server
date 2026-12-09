@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## Unreleased
+## 2.1.0 - 2026-12-09
 
 - automatically disable wired connection off the UI thread before opening the USB interface scanner (when enabled), retain and eject re-enumerated accessories when cancelling wired mode, and remove the backend/frontend scan-history re-enumeration replay machinery
 - only expose and run the Pen page's "Stroke smoothing" toggle on whole-pixel Windows pen backends, hiding and bypassing it automatically on sub-pixel backends (Windows 11 v2, macOS, and Linux)
