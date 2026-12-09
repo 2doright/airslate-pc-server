@@ -100,14 +100,10 @@ pub fn retry_usb_connection(state: State<'_, AppContext>) -> Result<(), String> 
 }
 
 #[tauri::command]
-pub fn scan_usb_devices(
-    state: State<'_, AppContext>,
-) -> Result<Vec<crate::usb_accessory::UsbScanDevice>, String> {
-    let protected_key = state.usb_session_control.reenumeration_target()?;
-    crate::usb_accessory::scan_usb_devices_protecting(
-        &state.usb_scan_history,
-        protected_key.as_ref(),
-    )
+pub async fn scan_usb_devices() -> Result<Vec<crate::usb_accessory::UsbScanDevice>, String> {
+    tauri::async_runtime::spawn_blocking(crate::usb_accessory::scan_usb_devices)
+        .await
+        .map_err(|error| format!("枚举 USB 设备失败：{error}"))?
 }
 
 #[tauri::command]
@@ -275,44 +271,65 @@ pub fn set_usb_interface(state: State<'_, AppContext>, interface: String) -> Res
 }
 
 #[tauri::command]
-pub fn set_wired_connection_enabled(
+pub async fn set_wired_connection_enabled(
     state: State<'_, AppContext>,
     enabled: bool,
 ) -> Result<(), String> {
+    let context = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        set_wired_connection_enabled_blocking(&context, enabled)
+    })
+    .await
+    .map_err(|error| format!("更新有线连接状态失败：{error}"))?
+}
+
+fn set_wired_connection_enabled_blocking(
+    context: &AppContext,
+    enabled: bool,
+) -> Result<(), String> {
     if enabled {
-        state
+        context
             .runtime
             .set_wired_connection_enabled(true)
             .map_err(error_message)?;
-        state.session_lifecycle.set_wired_enabled(true);
-        state.usb_session_control.set_enabled(true);
-        state.usb_status_bus.publish_waiting();
+        context.session_lifecycle.set_wired_enabled(true);
+        context.usb_session_control.set_enabled(true);
+        context.usb_status_bus.publish_waiting();
         return Ok(());
     }
 
-    state
+    if !context.usb_session_control.is_enabled() {
+        context
+            .runtime
+            .set_wired_connection_enabled(false)
+            .map_err(error_message)?;
+        context.usb_status_bus.publish_disabled();
+        return Ok(());
+    }
+
+    context
         .session_lifecycle
         .begin_wired_disable()
         .map_err(|error| match error {
             AppError::WiredSessionActive => "存在有线会话时无法关闭有线连接".to_owned(),
             error => error_message(error),
         })?;
-    if let Err(error) = state
+    if let Err(error) = context
         .usb_session_control
         .cancel_and_eject_reenumerated_device()
     {
-        state.session_lifecycle.set_wired_enabled(true);
-        state.usb_session_control.request_scan();
-        state.usb_status_bus.publish_waiting();
+        context.session_lifecycle.set_wired_enabled(true);
+        context.usb_session_control.request_scan();
+        context.usb_status_bus.publish_waiting();
         return Err(error);
     }
-    if let Err(error) = state.runtime.set_wired_connection_enabled(false) {
-        state.session_lifecycle.set_wired_enabled(true);
-        state.usb_session_control.request_scan();
-        state.usb_status_bus.publish_waiting();
+    if let Err(error) = context.runtime.set_wired_connection_enabled(false) {
+        context.session_lifecycle.set_wired_enabled(true);
+        context.usb_session_control.request_scan();
+        context.usb_status_bus.publish_waiting();
         return Err(error_message(error));
     }
-    state.usb_status_bus.publish_disabled();
+    context.usb_status_bus.publish_disabled();
     Ok(())
 }
 

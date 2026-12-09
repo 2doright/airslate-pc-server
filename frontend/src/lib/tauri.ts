@@ -124,9 +124,6 @@ export interface UsbScanDevice {
   manufacturer: string | null;
   product: string | null;
   interfaces: UsbScanInterface[];
-  initialManufacturer: string | null;
-  initialProduct: string | null;
-  initialInterfaces: UsbScanInterface[] | null;
 }
 
 export interface UsbScanInterface {

@@ -317,6 +317,27 @@ mod tests {
     }
 
     #[test]
+    fn set_wired_connection_enabled_keeps_in_memory_state_when_save_fails() {
+        let config_path = test_config_path("wired_connection_enabled_save_failure");
+        fs::create_dir_all(&config_path).expect("test directory path should be created");
+        let runtime = AppRuntime::new(
+            config_path.clone(),
+            Config::default(),
+            test_workspace(),
+            SessionService::shared(),
+        );
+
+        assert!(runtime.set_wired_connection_enabled(false).is_err());
+        assert!(
+            runtime
+                .wired_connection_enabled()
+                .expect("wired connection runtime fact")
+        );
+
+        let _ = fs::remove_dir(config_path);
+    }
+
+    #[test]
     fn set_update_channel_persists() {
         let config_path = test_config_path("update_channel_round_trip");
         let runtime = AppRuntime::new(
@@ -871,9 +892,12 @@ impl AppRuntime {
             .config
             .lock()
             .map_err(|_| AppError::StatePoisoned("config"))?;
-        config.wired_connection_enabled = enabled;
-        config.normalize();
-        config.save(&self.config_path)
+        let mut updated = config.clone();
+        updated.wired_connection_enabled = enabled;
+        updated.normalize();
+        updated.save(&self.config_path)?;
+        *config = updated;
+        Ok(())
     }
 
     pub fn select_shortcut_preset(&self, preset_id: &str) -> Result<(), AppError> {

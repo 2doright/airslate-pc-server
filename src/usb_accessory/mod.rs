@@ -6,7 +6,6 @@ mod stream;
 mod winusb_tool;
 
 use std::{
-    collections::{HashMap, HashSet},
     io::{Read, Write},
     sync::{
         Arc, Mutex, MutexGuard,
@@ -131,9 +130,6 @@ pub struct UsbScanDevice {
     pub manufacturer: Option<String>,
     pub product: Option<String>,
     pub interfaces: Vec<UsbScanInterface>,
-    pub initial_manufacturer: Option<String>,
-    pub initial_product: Option<String>,
-    pub initial_interfaces: Option<Vec<UsbScanInterface>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -145,31 +141,13 @@ pub struct UsbScanInterface {
     pub protocol: u8,
 }
 
-#[derive(Default)]
-pub struct UsbScanHistory {
-    records: Mutex<HashMap<UsbPhysicalKey, UsbScanRecord>>,
-}
-
-struct UsbScanRecord {
-    first_seen: UsbScanDevice,
-    current: UsbScanDevice,
-    initial_reported: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct UsbPhysicalKey {
+#[derive(Debug, Clone)]
+struct UsbPhysicalKey {
     bus_id: String,
     port_chain: Vec<u8>,
 }
 
 impl UsbPhysicalKey {
-    fn from_device(device: &UsbScanDevice) -> Self {
-        Self {
-            bus_id: device.bus_id.clone(),
-            port_chain: device.port_chain.clone(),
-        }
-    }
-
     fn from_info(info: &DeviceInfo) -> Self {
         Self {
             bus_id: info.bus_id().to_owned(),
@@ -182,91 +160,11 @@ impl UsbPhysicalKey {
     }
 }
 
-impl UsbScanHistory {
-    pub fn shared() -> Arc<Self> {
-        Arc::new(Self::default())
-    }
-
-    fn remember_current(&self, current_devices: &[UsbScanDevice]) -> Result<(), String> {
-        self.remember_current_protecting(current_devices, None)
-    }
-
-    fn remember_current_protecting(
-        &self,
-        current_devices: &[UsbScanDevice],
-        protected_key: Option<&UsbPhysicalKey>,
-    ) -> Result<(), String> {
-        let current_keys = current_devices
-            .iter()
-            .map(UsbPhysicalKey::from_device)
-            .collect::<HashSet<_>>();
-        let mut records = self
-            .records
-            .lock()
-            .map_err(|_| "USB 扫描历史状态已损坏".to_owned())?;
-        records.retain(|key, _| current_keys.contains(key) || Some(key) == protected_key);
-
-        for device in current_devices {
-            let key = UsbPhysicalKey::from_device(device);
-            match records.entry(key) {
-                std::collections::hash_map::Entry::Occupied(mut entry) => {
-                    entry.get_mut().current = device.clone();
-                }
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    entry.insert(UsbScanRecord {
-                        first_seen: device.clone(),
-                        current: device.clone(),
-                        initial_reported: false,
-                    });
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn display_current(
-        &self,
-        current_devices: &[UsbScanDevice],
-    ) -> Result<Vec<UsbScanDevice>, String> {
-        let mut records = self
-            .records
-            .lock()
-            .map_err(|_| "USB 扫描历史状态已损坏".to_owned())?;
-        current_devices
-            .iter()
-            .map(|device| {
-                let key = UsbPhysicalKey::from_device(device);
-                let record = records
-                    .get_mut(&key)
-                    .ok_or_else(|| "USB 扫描设备记录不存在".to_owned())?;
-                let mut displayed = if record.initial_reported {
-                    record.current.clone()
-                } else {
-                    record.initial_reported = true;
-                    record.first_seen.clone()
-                };
-                displayed.initial_manufacturer = record.first_seen.manufacturer.clone();
-                displayed.initial_product = record.first_seen.product.clone();
-                displayed.initial_interfaces = Some(record.first_seen.interfaces.clone());
-                Ok(displayed)
-            })
-            .collect()
-    }
-}
-
-pub(crate) fn scan_usb_devices_protecting(
-    history: &UsbScanHistory,
-    protected_key: Option<&UsbPhysicalKey>,
-) -> Result<Vec<UsbScanDevice>, String> {
+pub fn scan_usb_devices() -> Result<Vec<UsbScanDevice>, String> {
     let devices = nusb::list_devices()
         .wait()
         .map_err(|error| format!("枚举 USB 设备失败：{error}"))?;
-
-    let devices = devices
-        .map(|info| usb_scan_device(&info))
-        .collect::<Vec<_>>();
-    history.remember_current_protecting(&devices, protected_key)?;
-    history.display_current(&devices)
+    Ok(devices.map(|info| usb_scan_device(&info)).collect())
 }
 
 fn usb_scan_device(info: &DeviceInfo) -> UsbScanDevice {
@@ -286,9 +184,6 @@ fn usb_scan_device(info: &DeviceInfo) -> UsbScanDevice {
                 protocol: interface.protocol(),
             })
             .collect(),
-        initial_manufacturer: None,
-        initial_product: None,
-        initial_interfaces: None,
     }
 }
 
@@ -382,13 +277,6 @@ impl UsbSessionControl {
             .map_err(|_| UsbError::ControlState("USB re-enumeration target is poisoned"))?;
         *target = Some(UsbPhysicalKey::from_info(info));
         Ok(())
-    }
-
-    pub(crate) fn reenumeration_target(&self) -> Result<Option<UsbPhysicalKey>, String> {
-        self.reenumerated_target
-            .lock()
-            .map(|target| target.clone())
-            .map_err(|_| "USB 重枚举目标状态已损坏".to_owned())
     }
 
     fn clear_reenumeration_target(&self) -> Result<(), UsbError> {
@@ -527,7 +415,6 @@ pub struct UsbAccessoryService {
     lifecycle: Arc<SessionLifecycle>,
     status: Arc<UsbStatusBus>,
     control: Arc<UsbSessionControl>,
-    scan_history: Arc<UsbScanHistory>,
 }
 
 impl UsbAccessoryService {
@@ -536,7 +423,6 @@ impl UsbAccessoryService {
         lifecycle: Arc<SessionLifecycle>,
         status: Arc<UsbStatusBus>,
         control: Arc<UsbSessionControl>,
-        scan_history: Arc<UsbScanHistory>,
     ) -> Self {
         let workspace = runtime.workspace();
         Self {
@@ -545,7 +431,6 @@ impl UsbAccessoryService {
             lifecycle,
             status,
             control,
-            scan_history,
         }
     }
 
@@ -585,16 +470,7 @@ impl UsbAccessoryService {
                     continue;
                 }
             };
-            let protected_key = match self.control.reenumeration_target() {
-                Ok(target) => target,
-                Err(error) => {
-                    self.status.publish("error", error);
-                    self.wait_for_retry_or_scan_interval();
-                    continue;
-                }
-            };
-            let discovery =
-                discover_candidate(usb_interface, &self.scan_history, protected_key.as_ref());
+            let discovery = discover_candidate(usb_interface);
             if let Ok(Discovery::Direct(info)) = &discovery
                 && let Err(error) = self.control.remember_reenumerated_target(info)
             {
@@ -610,6 +486,9 @@ impl UsbAccessoryService {
                     initial_candidates,
                     summaries,
                 }) => {
+                    if let Err(error) = self.control.clear_reenumeration_target() {
+                        warn!(error = %error, "failed to clear absent USB re-enumeration target");
+                    }
                     failed_initial_state = None;
                     let (status_state, status_detail) =
                         waiting_status(visible_devices, initial_candidates, &summaries);
@@ -685,17 +564,11 @@ impl UsbAccessoryService {
                             self.run_candidate(accessory)
                         }
                         Err(UsbError::Cancelled) => {
-                            if let Err(error) = self.control.clear_reenumeration_target() {
-                                warn!(error = %error, "failed to clear cancelled USB re-enumeration target");
-                            }
                             info!(
                                 "USBAccessory negotiation was cancelled because wired mode was disabled"
                             );
                         }
                         Err(error) => {
-                            if let Err(clear_error) = self.control.clear_reenumeration_target() {
-                                warn!(error = %clear_error, "failed to clear failed USB re-enumeration target");
-                            }
                             warn!(error = %error, "USBAccessory negotiation stopped");
                             self.status.publish("error", error.to_string());
                             failed_initial_state = Some(state);
@@ -807,9 +680,6 @@ impl UsbAccessoryService {
         } else {
             false
         };
-        if let Err(error) = self.control.clear_reenumeration_target() {
-            warn!(connection_id, error = %error, "failed to clear completed USB re-enumeration target");
-        }
         info!(
             connection_id,
             "USB session I/O returned; all session-local nusb Device/Interface/Endpoint handles have been dropped"
@@ -1406,11 +1276,7 @@ fn should_wait_after_initial_failure(
     matches!(current, DiscoveryState::Initial { .. }) && failed_state == Some(current)
 }
 
-fn discover_candidate(
-    initial_interface: UsbInterface,
-    scan_history: &UsbScanHistory,
-    protected_key: Option<&UsbPhysicalKey>,
-) -> Result<Discovery, UsbError> {
+fn discover_candidate(initial_interface: UsbInterface) -> Result<Discovery, UsbError> {
     let devices = nusb::list_devices()
         .wait()
         .map_err(|error| UsbError::Usb {
@@ -1418,10 +1284,6 @@ fn discover_candidate(
             detail: error.to_string(),
         })?
         .collect::<Vec<_>>();
-    let scan_devices = devices.iter().map(usb_scan_device).collect::<Vec<_>>();
-    scan_history
-        .remember_current_protecting(&scan_devices, protected_key)
-        .map_err(UsbError::ScanHistory)?;
     let visible_devices = devices.len();
     let summaries = devices
         .iter()
@@ -1899,8 +1761,6 @@ enum UsbError {
         operation: &'static str,
         detail: String,
     },
-    #[error("USB scan history could not be updated: {0}")]
-    ScanHistory(String),
     #[error("Accessory control request {0} failed: {1}")]
     Control(&'static str, String),
     #[error(
@@ -2084,12 +1944,12 @@ mod tests {
     use super::{
         ACCESSORY_IDENTITY, Completion, DiscoveryState, HANDSHAKE_TIMEOUT_REPORT_INTERVAL,
         HandshakeReadDiagnostics, HandshakeTimeoutReport, PacketStream, READY_SUBMIT_RETRY_LIMIT,
-        TransferErrorAction, USB_READY, UsbDeviceInfo, UsbPhysicalKey, UsbScanDevice,
-        UsbScanHistory, UsbScanInterface, UsbSessionControl, UsbStatusBus, UsbStatusEvent,
-        UsbTransferPhase, VisibleDeviceSummary, advance_usb_ready, can_enter_direct_bulk_recovery,
-        discovery_state_changed, is_known_file_transfer_mode, push_completion_and_take_packet,
-        ready_disconnected_submit_can_reopen, ready_retry_allowed, should_report_authorizing,
-        should_wait_after_initial_failure, transfer_error_action, waiting_status,
+        TransferErrorAction, USB_READY, UsbDeviceInfo, UsbSessionControl, UsbStatusBus,
+        UsbStatusEvent, UsbTransferPhase, VisibleDeviceSummary, advance_usb_ready,
+        can_enter_direct_bulk_recovery, discovery_state_changed, is_known_file_transfer_mode,
+        push_completion_and_take_packet, ready_disconnected_submit_can_reopen, ready_retry_allowed,
+        should_report_authorizing, should_wait_after_initial_failure, transfer_error_action,
+        waiting_status,
     };
 
     #[test]
@@ -2176,154 +2036,6 @@ mod tests {
         let status = UsbStatusBus::shared(false);
 
         assert_eq!(status.snapshot(), UsbStatusEvent::disabled());
-    }
-
-    #[test]
-    fn usb_scan_history_replays_initial_descriptor_once_then_follows_reenumeration() {
-        let history = UsbScanHistory::default();
-        let initial = UsbScanDevice {
-            vendor_id: 0x12D1,
-            product_id: 0x1101,
-            bus_id: "bus".to_owned(),
-            port_chain: vec![2],
-            manufacturer: Some("Huawei".to_owned()),
-            product: Some("Harmony tablet".to_owned()),
-            interfaces: vec![UsbScanInterface {
-                interface_number: 0,
-                class_code: 0xFF,
-                subclass: 0x50,
-                protocol: 0x01,
-            }],
-            initial_manufacturer: None,
-            initial_product: None,
-            initial_interfaces: None,
-        };
-        let final_device = UsbScanDevice {
-            vendor_id: 0x12D1,
-            product_id: 0x2D00,
-            bus_id: "bus".to_owned(),
-            port_chain: vec![2],
-            manufacturer: None,
-            product: Some("AirSlate".to_owned()),
-            interfaces: vec![UsbScanInterface {
-                interface_number: 0,
-                class_code: 0xFF,
-                subclass: 0xFF,
-                protocol: 0x00,
-            }],
-            initial_manufacturer: None,
-            initial_product: None,
-            initial_interfaces: None,
-        };
-
-        let mut initial_display = initial.clone();
-        initial_display.initial_manufacturer = initial.manufacturer.clone();
-        initial_display.initial_product = initial.product.clone();
-        initial_display.initial_interfaces = Some(initial.interfaces.clone());
-        let mut final_display = final_device.clone();
-        final_display.initial_manufacturer = initial.manufacturer.clone();
-        final_display.initial_product = initial.product.clone();
-        final_display.initial_interfaces = Some(initial.interfaces.clone());
-
-        history
-            .remember_current(std::slice::from_ref(&initial))
-            .expect("initial USB descriptor should be recorded");
-        history
-            .remember_current(std::slice::from_ref(&final_device))
-            .expect("re-enumerated USB descriptor should be recorded");
-        assert_eq!(
-            history
-                .display_current(std::slice::from_ref(&final_device))
-                .expect("initial USB descriptor should be displayed once"),
-            vec![initial_display]
-        );
-        assert_eq!(
-            history
-                .display_current(std::slice::from_ref(&final_device))
-                .expect("current re-enumerated descriptor should be displayed"),
-            vec![final_display]
-        );
-
-        history
-            .remember_current(&[])
-            .expect("USB disconnect should clear the current physical port");
-        history
-            .remember_current(std::slice::from_ref(&final_device))
-            .expect("a reconnected USB descriptor should become a new first observation");
-        let mut reconnected_display = final_device.clone();
-        reconnected_display.initial_manufacturer = final_device.manufacturer.clone();
-        reconnected_display.initial_product = final_device.product.clone();
-        reconnected_display.initial_interfaces = Some(final_device.interfaces.clone());
-        assert_eq!(
-            history
-                .display_current(std::slice::from_ref(&final_device))
-                .expect("a reconnected USB descriptor should be displayed"),
-            vec![reconnected_display]
-        );
-    }
-
-    #[test]
-    fn usb_scan_history_keeps_initial_descriptor_during_reenumeration_gap() {
-        let history = UsbScanHistory::default();
-        let initial = scan_test_device(0x1101, 0x50, 0x01, Some("HDC Device"));
-        let final_device = scan_test_device(0x2D00, 0xFF, 0x00, Some("AirSlate"));
-        let key = UsbPhysicalKey::from_device(&initial);
-
-        history
-            .remember_current(std::slice::from_ref(&initial))
-            .expect("initial USB descriptor should be recorded");
-        assert_eq!(
-            history
-                .display_current(std::slice::from_ref(&initial))
-                .expect("the initial descriptor should be displayed"),
-            vec![{
-                let mut displayed = initial.clone();
-                displayed.initial_manufacturer = initial.manufacturer.clone();
-                displayed.initial_product = initial.product.clone();
-                displayed.initial_interfaces = Some(initial.interfaces.clone());
-                displayed
-            }]
-        );
-        history
-            .remember_current_protecting(&[], Some(&key))
-            .expect("the re-enumeration gap should preserve the physical record");
-        history
-            .remember_current_protecting(std::slice::from_ref(&final_device), Some(&key))
-            .expect("the re-enumerated USB descriptor should update the physical record");
-
-        let displayed = history
-            .display_current(std::slice::from_ref(&final_device))
-            .expect("the initial descriptor should remain available after re-enumeration");
-        assert_eq!(
-            displayed[0].initial_interfaces,
-            Some(initial.interfaces.clone())
-        );
-        assert_eq!(displayed[0].interfaces, final_device.interfaces);
-    }
-
-    fn scan_test_device(
-        product_id: u16,
-        subclass: u8,
-        protocol: u8,
-        product: Option<&str>,
-    ) -> UsbScanDevice {
-        UsbScanDevice {
-            vendor_id: 0x12D1,
-            product_id,
-            bus_id: "bus".to_owned(),
-            port_chain: vec![2],
-            manufacturer: Some("Huawei".to_owned()),
-            product: product.map(str::to_owned),
-            interfaces: vec![UsbScanInterface {
-                interface_number: 0,
-                class_code: 0xFF,
-                subclass,
-                protocol,
-            }],
-            initial_manufacturer: None,
-            initial_product: None,
-            initial_interfaces: None,
-        }
     }
 
     #[test]
