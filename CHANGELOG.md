@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- automatically disable wired connection off the UI thread before opening the USB interface scanner (when enabled), retain and eject re-enumerated accessories when cancelling wired mode, and remove the backend/frontend scan-history re-enumeration replay machinery
 - only expose and run the Pen page's "Stroke smoothing" toggle on whole-pixel Windows pen backends, hiding and bypassing it automatically on sub-pixel backends (Windows 11 v2, macOS, and Linux)
 - rename "鼠标输出兼容模式" to "鼠标输出模式" and place it in its own card under Pen input, separate from pen-stroke calibration and smoothing
 - add a "Stroke smoothing" toggle on the Pen page (off by default) using an isotropic speed-adaptive One Euro Filter driven by tablet timestamps for contact strokes, suppressing low-speed wobble while keeping hover, aim, and pen-down landings untouched

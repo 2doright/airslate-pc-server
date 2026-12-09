@@ -17,7 +17,7 @@ use crate::{
     radial_overlay::RadialOverlayService,
     session::SessionService,
     udp_ingest::{IncomingEventSink, UdpIngestService},
-    usb_accessory::{UsbAccessoryService, UsbScanHistory, UsbSessionControl, UsbStatusBus},
+    usb_accessory::{UsbAccessoryService, UsbSessionControl, UsbStatusBus},
     workspace::WorkspaceService,
 };
 
@@ -31,7 +31,6 @@ pub struct AppContext {
     pub runtime: AppRuntime,
     pub session_lifecycle: Arc<SessionLifecycle>,
     pub usb_status_bus: Arc<UsbStatusBus>,
-    pub usb_scan_history: Arc<UsbScanHistory>,
     pub usb_session_control: Arc<UsbSessionControl>,
     _radial_overlay: Arc<RadialOverlayService>,
 }
@@ -88,7 +87,6 @@ pub fn initialize() -> Result<AppContext, AppError> {
         wired_gate.clone(),
     ));
     let usb_status_bus = UsbStatusBus::shared(config.wired_connection_enabled);
-    let usb_scan_history = UsbScanHistory::shared();
     let usb_session_control = UsbSessionControl::shared_with_gate(wired_gate);
 
     Ok(AppContext {
@@ -97,7 +95,6 @@ pub fn initialize() -> Result<AppContext, AppError> {
         runtime,
         session_lifecycle,
         usb_status_bus,
-        usb_scan_history,
         usb_session_control,
         _radial_overlay: radial_overlay,
     })
@@ -112,7 +109,6 @@ pub fn start_services(context: &AppContext) -> Result<(), AppError> {
         context.session_lifecycle.clone(),
         context.usb_status_bus.clone(),
         context.usb_session_control.clone(),
-        context.usb_scan_history.clone(),
     );
 
     let _udp_thread = thread::spawn(move || {

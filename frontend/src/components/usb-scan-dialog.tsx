@@ -5,7 +5,7 @@ import { UsbScanTracker, usbPhysicalKey } from './usb-scan-tracker';
 
 const USB_SCAN_INTERVAL_MS = 750;
 
-export function UsbScanDialog(props: { onClose: () => void }) {
+export function UsbScanDialog(props: { wiredAutoDisabled: boolean; onClose: () => void }) {
   const [devices, setDevices] = useState<UsbScanDevice[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -72,7 +72,11 @@ export function UsbScanDialog(props: { onClose: () => void }) {
         <header className="usb-scan-dialog__header">
           <div>
             <h2 id="usb-scan-dialog-title">扫描 USB 设备</h2>
-            <p>自动识别新插入、名称为 HDC Device 的设备，并在重枚举时保留首次识别到的接口。</p>
+            <p>
+              {props.wiredAutoDisabled
+                ? '已自动关闭有线连接，扫描完成后请重新开启。'
+                : '自动识别新插入的 HDC Device 设备。'}
+            </p>
           </div>
           <button type="button" className="usb-scan-dialog__close" aria-label="关闭扫描窗口" onClick={props.onClose}>
             <X aria-hidden="true" />
@@ -108,7 +112,6 @@ export function UsbScanDialog(props: { onClose: () => void }) {
 
 function UsbScanDeviceCard(props: { device: UsbScanDevice; index: number }) {
   const { device } = props;
-  const initialInterfaces = device.initialInterfaces ?? device.interfaces;
 
   return (
     <article className="usb-scan-device-card">
@@ -117,9 +120,9 @@ function UsbScanDeviceCard(props: { device: UsbScanDevice; index: number }) {
           <strong>{formatDeviceName(device, props.index)}</strong>
         </div>
       </header>
-      {initialInterfaces.length > 0 ? (
+      {device.interfaces.length > 0 ? (
         <div className="usb-scan-interface-groups">
-          <UsbScanInterfaceGroup label="识别接口" interfaces={initialInterfaces} />
+          <UsbScanInterfaceGroup label="识别接口" interfaces={device.interfaces} />
         </div>
       ) : (
         <div className="usb-scan-device-card__empty">系统当前未提供接口描述。</div>
@@ -154,12 +157,7 @@ function formatInterfaceCompact(usbInterface: UsbScanDevice['interfaces'][number
 }
 
 function formatDeviceName(device: UsbScanDevice, index: number) {
-  const name = [
-    device.initialProduct,
-    device.product,
-    device.initialManufacturer,
-    device.manufacturer,
-  ].find((value): value is string => Boolean(value));
+  const name = [device.product, device.manufacturer].find((value): value is string => Boolean(value));
   return name ?? `USB 设备 ${index + 1}`;
 }
 

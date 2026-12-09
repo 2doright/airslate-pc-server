@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ScanLine } from 'lucide-react';
 import { IS_MACOS } from '../lib/platform';
-import { setLaunchAtStartup, setUsbInterface, type AppBootstrapDto } from '../lib/tauri';
+import { setLaunchAtStartup, setUsbInterface, setWiredConnectionEnabled, type AppBootstrapDto } from '../lib/tauri';
 import { Button, Card, Row, Section, Switch, TextInput } from './ui';
 import { UsbScanDialog } from './usb-scan-dialog';
 
@@ -17,7 +17,17 @@ export function SettingsPage(props: {
 }) {
   const [usbInterface, setUsbInterfaceValue] = useState(() => displayUsbInterfaceInput(props.data.usbInterface));
   const [usbScannerOpen, setUsbScannerOpen] = useState(false);
+  const [wiredDisabledForScan, setWiredDisabledForScan] = useState(false);
   const usbInputRef = useRef<HTMLInputElement>(null);
+  const mountedRef = useRef(true);
+  const openingUsbScannerRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => setUsbInterfaceValue(displayUsbInterfaceInput(props.data.usbInterface)), [props.data.usbInterface]);
 
@@ -41,6 +51,28 @@ export function SettingsPage(props: {
     setUsbInterfaceValue(nextInterface);
     if (normalized === props.data.usbInterface) return;
     void props.runAction('usb-interface', () => setUsbInterface(normalized));
+  };
+
+  const openUsbScanner = async () => {
+    if (openingUsbScannerRef.current || props.busyKey === 'wired-connection') return;
+    openingUsbScannerRef.current = true;
+    try {
+      let wiredAutoDisabled = false;
+      if (props.data.wiredConnectionEnabled) {
+        let disabled = false;
+        await props.runAction('wired-connection', async () => {
+          await setWiredConnectionEnabled(false);
+          disabled = true;
+        });
+        if (!disabled || !mountedRef.current) return;
+        wiredAutoDisabled = true;
+      }
+      if (!mountedRef.current) return;
+      setWiredDisabledForScan(wiredAutoDisabled);
+      setUsbScannerOpen(true);
+    } finally {
+      openingUsbScannerRef.current = false;
+    }
   };
 
   return (
@@ -104,7 +136,10 @@ export function SettingsPage(props: {
                     if (event.key === 'Enter') event.currentTarget.blur();
                   }}
                 />
-                <Button onClick={() => setUsbScannerOpen(true)}>
+                <Button
+                  disabled={props.busyKey === 'wired-connection'}
+                  onClick={() => void openUsbScanner()}
+                >
                   <ScanLine aria-hidden="true" />
                   扫描设备
                 </Button>
@@ -114,7 +149,15 @@ export function SettingsPage(props: {
         </Card>
       </Section>
 
-      {usbScannerOpen ? <UsbScanDialog onClose={() => setUsbScannerOpen(false)} /> : null}
+      {usbScannerOpen ? (
+        <UsbScanDialog
+          wiredAutoDisabled={wiredDisabledForScan}
+          onClose={() => {
+            setUsbScannerOpen(false);
+            setWiredDisabledForScan(false);
+          }}
+        />
+      ) : null}
     </div>
   );
 }
