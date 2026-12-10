@@ -1,6 +1,5 @@
 mod anchor;
 mod sample_clock;
-mod smoother;
 
 use std::{
     collections::{HashSet, VecDeque},
@@ -30,7 +29,6 @@ use crate::{
 
 use anchor::{PreciseAnchorCorrector, TabletPoint};
 use sample_clock::SampleClock;
-use smoother::{NormalizedPoint, StrokeSmoother};
 
 const LOGICAL_COORD_MAX: u16 = 32_767;
 const WINDOWS_PRESSURE_MAX: u32 = 1_024;
@@ -39,11 +37,6 @@ const WINDOWS_TILT_MAX: i32 = 90;
 
 pub trait PenInjector: Send + Sync {
     fn inject(&self, command: PenInjectionCommand) -> Result<(), AppError>;
-
-    /// Reports whether the active pen backend preserves sub-pixel coordinates.
-    fn supports_subpixel(&self) -> bool {
-        true
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -890,7 +883,6 @@ struct StylusWorker {
     stream: Option<StylusStream>,
     ended_sessions: HashSet<String>,
     precise_anchor_corrector: PreciseAnchorCorrector,
-    smoother: StrokeSmoother,
 }
 
 impl StylusWorker {
@@ -909,7 +901,6 @@ impl StylusWorker {
             stream: None,
             ended_sessions: HashSet::new(),
             precise_anchor_corrector: PreciseAnchorCorrector::default(),
-            smoother: StrokeSmoother::default(),
         }
     }
 
@@ -969,7 +960,6 @@ impl StylusWorker {
             .is_some_and(|active| active.session_id != session_id)
         {
             self.precise_anchor_corrector.reset();
-            self.smoother.reset();
         }
         let correction_enabled = self
             .input_processing_settings
@@ -978,40 +968,18 @@ impl StylusWorker {
         let prepared_anchor = self
             .precise_anchor_corrector
             .prepare(&frame, correction_enabled);
-        let drawn = prepared_anchor.drawn;
-        let smoothing_enabled = !self.injector.supports_subpixel()
-            && self
-                .input_processing_settings
-                .stroke_smoothing_enabled
-                .load(Ordering::Acquire);
-        let tablet_time = Duration::from_millis(frame.timestamp);
-        let mut next_smoother = self.smoother;
-        let smoothed = if !smoothing_enabled {
-            next_smoother.reset();
-            NormalizedPoint::from_tablet(drawn)
-        } else {
-            match frame.event_type {
-                StylusEventType::Down => next_smoother.anchor(drawn, tablet_time),
-                StylusEventType::Move if frame.flags.is_contact() => {
-                    next_smoother.filter(drawn, tablet_time)
-                }
-                StylusEventType::Up => {
-                    let point = next_smoother.filter(drawn, tablet_time);
-                    next_smoother.reset();
-                    point
-                }
-                StylusEventType::Move | StylusEventType::Cancel => {
-                    next_smoother.reset();
-                    NormalizedPoint::from_tablet(drawn)
-                }
-            }
-        };
         let pressure = self
             .pressure_settings
             .read()
             .map(|settings| settings.map_pressure(frame.pressure))
             .unwrap_or_else(|_| default_pressure(frame.pressure));
-        let command = pen_command(sample.monitor, &frame, smoothed, pressure, sampled_at);
+        let command = pen_command(
+            sample.monitor,
+            &frame,
+            prepared_anchor.drawn,
+            pressure,
+            sampled_at,
+        );
 
         let injection_started = self.metrics.injection_started();
         let result = self.injector.inject(command);
@@ -1021,7 +989,6 @@ impl StylusWorker {
         match result {
             Ok(()) => {
                 self.precise_anchor_corrector.commit(prepared_anchor);
-                self.smoother = next_smoother;
                 self.record_command_state(&session_id, &command);
             }
             Err(error) => {
@@ -1072,7 +1039,6 @@ impl StylusWorker {
             return;
         }
         self.precise_anchor_corrector.clear_stroke();
-        self.smoother.reset();
         self.metrics.reset_contact_tracking();
         let started = self.metrics.injection_started();
         let result = self.injector.inject(active.cancel_command());
@@ -1098,7 +1064,6 @@ impl StylusWorker {
             .is_some_and(|active| active.session_id == session_id);
         if ended_stream || ended_active {
             self.precise_anchor_corrector.reset();
-            self.smoother.reset();
             self.metrics.reset_contact_tracking();
         }
 
@@ -1252,20 +1217,19 @@ fn has_shortcut_pulse(flags: StylusFlags) -> bool {
 fn pen_command(
     monitor: MonitorBounds,
     frame: &StylusFrame,
-    drawn: NormalizedPoint,
+    drawn: TabletPoint,
     pressure: u16,
     sampled_at: Instant,
 ) -> PenInjectionCommand {
     let in_range = frame.flags.in_range();
     let is_contact = frame.flags.is_contact();
-    let (x, y) = map_normalized_position(monitor, drawn);
-    let tablet = drawn.to_tablet();
+    let (x, y) = map_position(monitor, drawn);
 
     PenInjectionCommand {
         x,
         y,
-        tablet_x: tablet.x,
-        tablet_y: tablet.y,
+        tablet_x: drawn.x,
+        tablet_y: drawn.y,
         monitor,
         sampled_at,
         kind: map_command_kind(frame.event_type),
@@ -1280,13 +1244,9 @@ fn pen_command(
 /// Desktop position of a tablet point on the monitor, at sub-pixel precision. The tablet range
 /// spans the monitor from its first to its last pixel.
 fn map_position(monitor: MonitorBounds, point: TabletPoint) -> (f64, f64) {
-    map_normalized_position(monitor, NormalizedPoint::from_tablet(point))
-}
-
-fn map_normalized_position(monitor: MonitorBounds, point: NormalizedPoint) -> (f64, f64) {
     (
-        map_normalized_axis(point.x, monitor.pixel_width, monitor.virtual_left),
-        map_normalized_axis(point.y, monitor.pixel_height, monitor.virtual_top),
+        map_axis(point.x, monitor.pixel_width, monitor.virtual_left),
+        map_axis(point.y, monitor.pixel_height, monitor.virtual_top),
     )
 }
 
@@ -1314,9 +1274,9 @@ fn map_command_kind(event_type: StylusEventType) -> PenInjectionCommandKind {
     }
 }
 
-fn map_normalized_axis(normalized: f64, pixel_extent: u32, virtual_origin: i32) -> f64 {
+fn map_axis(value: u16, pixel_extent: u32, virtual_origin: i32) -> f64 {
     let span = f64::from(pixel_extent.saturating_sub(1));
-    f64::from(virtual_origin) + normalized * span
+    f64::from(virtual_origin) + f64::from(value) * span / f64::from(LOGICAL_COORD_MAX)
 }
 
 fn map_pressure(value: u16, is_contact: bool) -> u32 {
@@ -1353,27 +1313,9 @@ mod tests {
 
     use super::*;
 
+    #[derive(Default)]
     struct RecordingInjector {
         commands: Mutex<Vec<PenInjectionCommand>>,
-        subpixel: bool,
-    }
-
-    impl Default for RecordingInjector {
-        fn default() -> Self {
-            Self {
-                commands: Mutex::new(Vec::new()),
-                subpixel: true,
-            }
-        }
-    }
-
-    impl RecordingInjector {
-        fn whole_pixel() -> Self {
-            Self {
-                commands: Mutex::new(Vec::new()),
-                subpixel: false,
-            }
-        }
     }
 
     #[derive(Default)]
@@ -1406,10 +1348,6 @@ mod tests {
                 .expect("injector should lock")
                 .push(command);
             Ok(())
-        }
-
-        fn supports_subpixel(&self) -> bool {
-            self.subpixel
         }
     }
 
@@ -1992,7 +1930,7 @@ mod tests {
         let command = pen_command(
             monitor,
             &frame,
-            NormalizedPoint::from_tablet(TabletPoint::of(&frame)),
+            TabletPoint::of(&frame),
             512,
             Instant::now(),
         );
@@ -2015,7 +1953,7 @@ mod tests {
         let command = pen_command(
             monitor,
             &frame,
-            NormalizedPoint::from_tablet(TabletPoint::of(&frame)),
+            TabletPoint::of(&frame),
             1024,
             Instant::now(),
         );
@@ -2088,88 +2026,6 @@ mod tests {
                 (PenInjectionCommandKind::Up, 1_200),
             ]
         );
-    }
-
-    #[test]
-    fn stroke_smoothing_filters_contact_moves_only_on_whole_pixel_backends_when_enabled() {
-        let injector = Arc::new(RecordingInjector::whole_pixel());
-        let settings = Arc::new(crate::app::state::InputProcessingSettings::default());
-        let pipeline = StylusInputPipeline::new_with_settings(
-            test_workspace(),
-            injector.clone(),
-            Arc::new(RecordingShortcutExecutor::default()),
-            test_pressure_settings(),
-            test_shortcut_profile(),
-            crate::shortcut::null_radial_menu_overlay(),
-            settings.clone(),
-        );
-
-        settings
-            .stroke_smoothing_enabled
-            .store(true, Ordering::Release);
-
-        let mut hover = stylus_frame(StylusEventType::Move, 0b0000_0001, 800, 1_000);
-        hover.timestamp = 10;
-        let mut down = stylus_frame(StylusEventType::Down, 0b0000_0011, 1_000, 1_000);
-        down.timestamp = 12;
-        let mut jitter_left = stylus_frame(StylusEventType::Move, 0b0000_0011, 1_020, 1_000);
-        jitter_left.timestamp = 14;
-        let mut jitter_right = stylus_frame(StylusEventType::Move, 0b0000_0011, 980, 1_000);
-        jitter_right.timestamp = 16;
-        let mut up = stylus_frame(StylusEventType::Up, 0b0000_0001, 1_000, 1_000);
-        up.timestamp = 18;
-
-        for frame in [hover, down, jitter_left, jitter_right, up] {
-            emit_stylus(&pipeline, frame);
-        }
-        let smoothed_commands = wait_for_commands(&injector, 5);
-        assert_eq!(smoothed_commands[0].tablet_x, 800);
-        assert_eq!(smoothed_commands[1].tablet_x, 1_000);
-        assert!(smoothed_commands[2].tablet_x > 1_000 && smoothed_commands[2].tablet_x < 1_020);
-        assert!(smoothed_commands[3].tablet_x > 980 && smoothed_commands[3].tablet_x < 1_020);
-
-        settings
-            .stroke_smoothing_enabled
-            .store(false, Ordering::Release);
-        let mut raw_down = stylus_frame(StylusEventType::Down, 0b0000_0011, 2_000, 1_000);
-        raw_down.timestamp = 30;
-        let mut raw_move = stylus_frame(StylusEventType::Move, 0b0000_0011, 2_050, 1_000);
-        raw_move.timestamp = 32;
-        emit_stylus(&pipeline, raw_down);
-        emit_stylus(&pipeline, raw_move);
-
-        let all_commands = wait_for_commands(&injector, 7);
-        assert_eq!(all_commands[5].tablet_x, 2_000);
-        assert_eq!(all_commands[6].tablet_x, 2_050);
-    }
-
-    #[test]
-    fn stroke_smoothing_is_bypassed_when_backend_supports_subpixel() {
-        let injector = Arc::new(RecordingInjector::default());
-        let settings = Arc::new(crate::app::state::InputProcessingSettings::default());
-        settings
-            .stroke_smoothing_enabled
-            .store(true, Ordering::Release);
-        let pipeline = StylusInputPipeline::new_with_settings(
-            test_workspace(),
-            injector.clone(),
-            Arc::new(RecordingShortcutExecutor::default()),
-            test_pressure_settings(),
-            test_shortcut_profile(),
-            crate::shortcut::null_radial_menu_overlay(),
-            settings,
-        );
-
-        let mut down = stylus_frame(StylusEventType::Down, 0b0000_0011, 1_000, 1_000);
-        down.timestamp = 12;
-        let mut movement = stylus_frame(StylusEventType::Move, 0b0000_0011, 1_020, 1_000);
-        movement.timestamp = 14;
-        emit_stylus(&pipeline, down);
-        emit_stylus(&pipeline, movement);
-
-        let commands = wait_for_commands(&injector, 2);
-        assert_eq!(commands[0].tablet_x, 1_000);
-        assert_eq!(commands[1].tablet_x, 1_020);
     }
 
     #[test]

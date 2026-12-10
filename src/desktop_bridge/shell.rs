@@ -59,7 +59,6 @@ pub fn run() -> Result<(), AppError> {
             crate::desktop_bridge::commands::set_hover_move_policy,
             crate::desktop_bridge::commands::set_preempt_previous_stroke,
             crate::desktop_bridge::commands::set_precise_anchor_correction_enabled,
-            crate::desktop_bridge::commands::set_stroke_smoothing_enabled,
             crate::desktop_bridge::commands::set_pointer_output,
             crate::desktop_bridge::commands::set_update_channel,
             crate::desktop_bridge::app_update::check_app_update,

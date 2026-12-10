@@ -66,9 +66,6 @@ pub fn initialize() -> Result<AppContext, AppError> {
     );
     let radial_overlay = Arc::new(RadialOverlayService::new()?);
     let injector = create_pen_injector(&workspace, runtime.input_processing_settings())?;
-    runtime
-        .input_processing_settings()
-        .set_stroke_smoothing_supported(!injector.supports_subpixel());
     let shortcut_executor = create_shortcut_executor(&workspace);
     let input_sink: Arc<dyn IncomingEventSink> = Arc::new(StylusInputPipeline::new_with_settings(
         workspace.clone(),

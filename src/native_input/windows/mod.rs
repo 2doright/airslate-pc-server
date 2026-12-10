@@ -1,8 +1,5 @@
 use std::{
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, PoisonError},
     time::Instant,
 };
 
@@ -54,10 +51,6 @@ trait PointerBackendFactory: Send + Sync {
 
     fn create_pen(&self) -> Result<Self::Pen, AppError>;
     fn create_mouse(&self) -> Self::Mouse;
-
-    fn probe_pen_subpixel(&self) -> bool {
-        true
-    }
 }
 
 struct Win32PointerBackendFactory {
@@ -74,12 +67,6 @@ impl PointerBackendFactory for Win32PointerBackendFactory {
 
     fn create_mouse(&self) -> Self::Mouse {
         mouse::WindowsMouseInjector::new()
-    }
-
-    fn probe_pen_subpixel(&self) -> bool {
-        pen::WindowsPenInjector::probe_subpixel_support(
-            self.workspace.current_monitor_bounds().ok(),
-        )
     }
 }
 
@@ -122,7 +109,6 @@ enum ActivePointerBackend<P, M> {
 struct WindowsPointerInjector<F: PointerBackendFactory = Win32PointerBackendFactory> {
     settings: SharedInputProcessingSettings,
     factory: F,
-    pen_subpixel_supported: AtomicBool,
     backend: Mutex<ActivePointerBackend<F::Pen, F::Mouse>>,
 }
 
@@ -140,29 +126,17 @@ impl<F: PointerBackendFactory> WindowsPointerInjector<F> {
         input_processing_settings: SharedInputProcessingSettings,
         factory: F,
     ) -> Result<Self, AppError> {
-        let (initial, pen_subpixel_supported) = match input_processing_settings.pointer_output() {
-            PointerOutput::Pen => {
-                let injector = factory.create_pen()?;
-                let subpixel = injector.supports_subpixel();
-                (
-                    ActivePointerBackend::Pen {
-                        injector,
-                        active: None,
-                    },
-                    subpixel,
-                )
-            }
-            PointerOutput::Mouse => (
-                ActivePointerBackend::Mouse(factory.create_mouse()),
-                factory.probe_pen_subpixel(),
-            ),
+        let initial = match input_processing_settings.pointer_output() {
+            PointerOutput::Pen => ActivePointerBackend::Pen {
+                injector: factory.create_pen()?,
+                active: None,
+            },
+            PointerOutput::Mouse => ActivePointerBackend::Mouse(factory.create_mouse()),
         };
-        input_processing_settings.set_stroke_smoothing_supported(!pen_subpixel_supported);
 
         Ok(Self {
             settings: input_processing_settings,
             factory,
-            pen_subpixel_supported: AtomicBool::new(pen_subpixel_supported),
             backend: Mutex::new(initial),
         })
     }
@@ -207,10 +181,6 @@ impl<F: PointerBackendFactory> PenInjector for WindowsPointerInjector<F> {
             (ActivePointerBackend::Mouse(mouse), PointerOutput::Pen) => {
                 mouse.cancel_active();
                 let pen = self.factory.create_pen()?;
-                let subpixel = pen.supports_subpixel();
-                self.pen_subpixel_supported
-                    .store(subpixel, Ordering::Release);
-                self.settings.set_stroke_smoothing_supported(!subpixel);
                 *backend = ActivePointerBackend::Pen {
                     injector: pen,
                     active: None,
@@ -227,23 +197,12 @@ impl<F: PointerBackendFactory> PenInjector for WindowsPointerInjector<F> {
                     return Ok(());
                 }
                 let next_active = next_active_pen_context(&command);
-                let result = injector.inject(command);
-                let subpixel = injector.supports_subpixel();
-                if self.pen_subpixel_supported.load(Ordering::Relaxed) != subpixel {
-                    self.pen_subpixel_supported
-                        .store(subpixel, Ordering::Release);
-                    self.settings.set_stroke_smoothing_supported(!subpixel);
-                }
-                result?;
+                injector.inject(command)?;
                 *active = next_active;
                 Ok(())
             }
             ActivePointerBackend::Mouse(mouse) => mouse.inject(command),
         }
-    }
-
-    fn supports_subpixel(&self) -> bool {
-        self.pen_subpixel_supported.load(Ordering::Acquire)
     }
 }
 
@@ -265,7 +224,7 @@ fn next_active_pen_context(command: &PenInjectionCommand) -> Option<ActivePenCon
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use crate::app::state::InputProcessingSettings;
 
