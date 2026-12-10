@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Unreleased
+
+- remove the pre-quantization One Euro stroke smoothing filter and its Pen page toggle so Windows 10 whole-pixel pen injection stays raw and avoids breaking direction-sensitive brushes or cutting corners
+
 ## 2.1.0 - 2026-12-09
 
 - automatically disable wired connection off the UI thread before opening the USB interface scanner (when enabled), retain and eject re-enumerated accessories when cancelling wired mode, and remove the backend/frontend scan-history re-enumeration replay machinery

@@ -222,25 +222,6 @@ pub fn set_precise_anchor_correction_enabled(
 }
 
 #[tauri::command]
-pub fn set_stroke_smoothing_enabled(
-    state: State<'_, AppContext>,
-    enabled: bool,
-) -> Result<(), String> {
-    if enabled
-        && !state
-            .runtime
-            .input_processing_settings()
-            .stroke_smoothing_supported()
-    {
-        return Err("当前系统已支持高精度笔输入，无需开启笔迹平滑".to_string());
-    }
-    state
-        .runtime
-        .set_stroke_smoothing_enabled(enabled)
-        .map_err(error_message)
-}
-
-#[tauri::command]
 pub fn set_update_channel(state: State<'_, AppContext>, channel: String) -> Result<(), String> {
     let channel = parse_update_channel(&channel)?;
     state

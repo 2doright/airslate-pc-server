@@ -29,8 +29,6 @@ pub struct AppBootstrapDto {
     pub hover_move_policy: u8,
     pub preempt_previous_stroke: bool,
     pub precise_anchor_correction_enabled: bool,
-    pub stroke_smoothing_enabled: bool,
-    pub stroke_smoothing_supported: bool,
     pub pointer_output: crate::config::PointerOutput,
     pub pointer_output_supported: bool,
     pub wired_connection_enabled: bool,
@@ -204,10 +202,6 @@ pub fn app_bootstrap(
         hover_move_policy: config.hover_move_policy.level(),
         preempt_previous_stroke: config.preempt_previous_stroke,
         precise_anchor_correction_enabled: config.precise_anchor_correction_enabled,
-        stroke_smoothing_enabled: config.stroke_smoothing_enabled,
-        stroke_smoothing_supported: runtime
-            .input_processing_settings()
-            .stroke_smoothing_supported(),
         pointer_output: config.pointer_output,
         pointer_output_supported: cfg!(windows),
         wired_connection_enabled: config.wired_connection_enabled,
@@ -738,15 +732,10 @@ mod tests {
         .expect("bootstrap dto should build");
 
         assert_eq!(dto.pointer_output_supported, cfg!(windows));
-        assert!(!dto.stroke_smoothing_supported);
         let json = serde_json::to_value(&dto).expect("bootstrap dto should serialize");
         assert_eq!(
             json.get("pointerOutputSupported"),
             Some(&serde_json::Value::Bool(cfg!(windows)))
-        );
-        assert_eq!(
-            json.get("strokeSmoothingSupported"),
-            Some(&serde_json::Value::Bool(false))
         );
     }
 }
