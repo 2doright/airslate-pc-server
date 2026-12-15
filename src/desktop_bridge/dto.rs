@@ -9,6 +9,7 @@ use crate::{
         SwipeAxis, all_bindings,
     },
     usb_accessory::UsbStatusEvent,
+    wireless::WirelessStatusEvent,
     workspace::WorkspaceService,
 };
 
@@ -42,6 +43,7 @@ pub struct AppBootstrapDto {
     pub effective_bindings: Vec<BindingDto>,
     pub session_status: SessionStatusDto,
     pub usb_status: UsbStatusEvent,
+    pub wireless_status: WirelessStatusEvent,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -179,6 +181,7 @@ pub fn app_bootstrap(
     runtime: &AppRuntime,
     config_path: &str,
     usb_status: UsbStatusEvent,
+    wireless_status: WirelessStatusEvent,
 ) -> Result<AppBootstrapDto, AppError> {
     let config = runtime.config_snapshot()?;
     let presets = runtime.shortcut_presets_snapshot()?;
@@ -215,6 +218,7 @@ pub fn app_bootstrap(
         effective_bindings: binding_dtos(&active_preset.profile, false),
         session_status: SessionStatusDto { has_active_session },
         usb_status,
+        wireless_status,
     })
 }
 
@@ -728,6 +732,7 @@ mod tests {
             &runtime,
             "test-config.toml",
             crate::usb_accessory::UsbStatusBus::shared(true).snapshot(),
+            crate::wireless::WirelessStatusBus::shared().snapshot(),
         )
         .expect("bootstrap dto should build");
 

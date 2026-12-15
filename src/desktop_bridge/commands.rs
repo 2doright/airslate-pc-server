@@ -78,6 +78,7 @@ pub fn get_app_bootstrap(state: State<'_, AppContext>) -> Result<AppBootstrapDto
         &state.runtime,
         &state.config_path.display().to_string(),
         state.usb_status_bus.snapshot(),
+        state.wireless_status_bus.snapshot(),
     )
     .map_err(error_message)
 }

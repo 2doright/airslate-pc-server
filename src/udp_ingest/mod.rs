@@ -1,4 +1,5 @@
 use std::{
+    io::{self, ErrorKind},
     net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket},
     sync::Arc,
 };
@@ -14,6 +15,8 @@ use crate::{
 
 pub const STYLUS_DATA_PORT: u16 = 48563;
 const MAX_PACKET_SIZE: usize = 256;
+#[cfg(windows)]
+const WSAEMSGSIZE: i32 = 10040;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum IncomingEvent {
@@ -57,14 +60,24 @@ impl UdpIngestService {
         Self { lifecycle }
     }
 
-    pub fn run(&self) -> Result<(), AppError> {
+    pub fn bind() -> Result<UdpSocket, AppError> {
         let bind_addr = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, STYLUS_DATA_PORT);
-        let socket = UdpSocket::bind(bind_addr)?;
+        Ok(UdpSocket::bind(bind_addr)?)
+    }
+
+    pub fn serve(&self, socket: UdpSocket) -> Result<(), AppError> {
         info!(address = %socket.local_addr()?, "phase 5 udp ingest listening");
 
         let mut buffer = [0_u8; MAX_PACKET_SIZE];
         loop {
-            let (len, source_addr) = socket.recv_from(&mut buffer)?;
+            let (len, source_addr) = match socket.recv_from(&mut buffer) {
+                Ok(received) => received,
+                Err(error) if is_recoverable_udp_recv_error(&error) => {
+                    warn!(error = %error, "ignored transient or oversized udp datagram error");
+                    continue;
+                }
+                Err(error) => return Err(AppError::Io(error)),
+            };
             self.dispatch_datagram(source_addr, &buffer[..len]);
         }
     }
@@ -243,9 +256,26 @@ impl UdpIngestService {
     }
 }
 
+fn is_recoverable_udp_recv_error(error: &io::Error) -> bool {
+    if error.kind() == ErrorKind::Interrupted {
+        return true;
+    }
+
+    #[cfg(windows)]
+    if error.raw_os_error() == Some(WSAEMSGSIZE) {
+        return true;
+    }
+
+    false
+}
+
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::{
+        sync::{Arc, Mutex, mpsc},
+        thread,
+        time::Duration,
+    };
 
     use crate::{
         app::lifecycle::{SessionLifecycle, SessionStatusBus},
@@ -466,5 +496,74 @@ mod tests {
 
         assert_eq!(event, None);
         assert!(sink.events.lock().expect("sink should lock").is_empty());
+    }
+
+    struct ChannelSink {
+        sender: Mutex<mpsc::Sender<IncomingEvent>>,
+    }
+
+    impl IncomingEventSink for ChannelSink {
+        fn emit(&self, event: IncomingEvent) {
+            if let Ok(sender) = self.sender.lock() {
+                let _ = sender.send(event);
+            }
+        }
+    }
+
+    #[test]
+    fn oversized_udp_datagram_does_not_stop_udp_ingest_service() {
+        let server_socket =
+            UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).expect("bind loopback");
+        let server_addr = server_socket.local_addr().expect("server addr");
+
+        let session = SessionService::shared();
+        session
+            .lock()
+            .expect("session should lock")
+            .create_session("tablet-01", Ipv4Addr::LOCALHOST)
+            .expect("session should be created");
+
+        let (sender, receiver) = mpsc::channel();
+        let lifecycle = Arc::new(SessionLifecycle::new(
+            session,
+            Arc::new(ChannelSink {
+                sender: Mutex::new(sender),
+            }),
+            SessionStatusBus::shared(),
+        ));
+        let service = UdpIngestService::new(lifecycle);
+
+        thread::spawn(move || {
+            let _ = service.serve(server_socket);
+        });
+
+        let client = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).expect("client");
+        let oversized = vec![0xAB_u8; MAX_PACKET_SIZE * 2];
+        client
+            .send_to(&oversized, server_addr)
+            .expect("oversized datagram should send");
+        client
+            .send_to(&stylus_packet(), server_addr)
+            .expect("valid stylus datagram should send");
+
+        let received = receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("udp ingest should remain alive after oversized datagram");
+        assert!(matches!(received, IncomingEvent::Stylus { .. }));
+    }
+
+    #[test]
+    fn recoverable_udp_errors_are_classified_accurately() {
+        let interrupted = io::Error::new(ErrorKind::Interrupted, "recoverable");
+        assert!(is_recoverable_udp_recv_error(&interrupted));
+
+        #[cfg(windows)]
+        {
+            let oversized = io::Error::from_raw_os_error(WSAEMSGSIZE);
+            assert!(is_recoverable_udp_recv_error(&oversized));
+        }
+
+        let fatal = io::Error::new(ErrorKind::InvalidInput, "fatal");
+        assert!(!is_recoverable_udp_recv_error(&fatal));
     }
 }

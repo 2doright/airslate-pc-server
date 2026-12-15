@@ -15,6 +15,7 @@ import {
   type AppBootstrapDto,
   type SessionStatusEvent,
   type UsbStatusEvent,
+  type WirelessStatusEvent,
   disconnectActiveSession,
   getAppBootstrap,
   getLanIpv4Values,
@@ -51,6 +52,10 @@ export function App() {
     retryable: true,
     device: null,
   });
+  const [wirelessStatus, setWirelessStatus] = useState<WirelessStatusEvent>({
+    state: 'ready',
+    detail: '',
+  });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshingIpv4, setRefreshingIpv4] = useState(false);
@@ -60,6 +65,7 @@ export function App() {
   const [newPresetName, setNewPresetName] = useState('');
   const [recordingTarget, setRecordingTarget] = useState<RecordingTarget | null>(null);
   const usbStatusRevision = useRef(0);
+  const wirelessStatusRevision = useRef(0);
   const updater = useAppUpdater(data?.distribution, data?.updaterSupported ?? false);
   const sidebar = useSidebarPreferences();
 
@@ -78,6 +84,7 @@ export function App() {
   const load = async (options?: { preserveView?: boolean }) => {
     const preserveView = options?.preserveView ?? false;
     const usbStatusRevisionAtStart = usbStatusRevision.current;
+    const wirelessStatusRevisionAtStart = wirelessStatusRevision.current;
     if (preserveView) {
       setRefreshing(true);
     } else {
@@ -90,6 +97,9 @@ export function App() {
       setHasActiveSession(next.sessionStatus.hasActiveSession);
       if (usbStatusRevision.current === usbStatusRevisionAtStart) {
         setUsbStatus(next.usbStatus);
+      }
+      if (wirelessStatusRevision.current === wirelessStatusRevisionAtStart) {
+        setWirelessStatus(next.wirelessStatus);
       }
       if (preserveView) setError(null);
     } catch (err) {
@@ -175,6 +185,18 @@ export function App() {
     void listen<UsbStatusEvent>('usb-status-changed', (event) => {
       usbStatusRevision.current += 1;
       setUsbStatus(event.payload);
+    })
+      .then((removeListener) => (disposed ? removeListener() : (unlisten = removeListener)))
+      .catch((err) => { if (!disposed) reportError(err); });
+    return () => { disposed = true; unlisten?.(); };
+  }, [reportError]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<WirelessStatusEvent>('wireless-status-changed', (event) => {
+      wirelessStatusRevision.current += 1;
+      setWirelessStatus(event.payload);
     })
       .then((removeListener) => (disposed ? removeListener() : (unlisten = removeListener)))
       .catch((err) => { if (!disposed) reportError(err); });
@@ -285,6 +307,7 @@ export function App() {
             <ConnectionPage
               data={data}
               usbStatus={usbStatus}
+              wirelessStatus={wirelessStatus}
               busyKey={busyKey}
               runAction={runAction}
               refreshingIpv4={refreshingIpv4}

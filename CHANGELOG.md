@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- register all-profile Windows Defender Firewall inbound rules for TCP 48562 and UDP 48563 during MSI install/upgrade (replacing prior inbound rules for the installed executable) and remove the managed rules on uninstall
+- bound TCP handshake reads/writes with per-connection deadlines, handle handshakes in bounded concurrent workers, and keep TCP accept and UDP receive loops alive across transient or oversized-datagram errors
+- bind wireless TCP/UDP listeners synchronously during startup and report port bind or listener failures in the Connection page
 - remove the pre-quantization One Euro stroke smoothing filter and its Pen page toggle so Windows 10 whole-pixel pen injection stays raw and avoids breaking direction-sensitive brushes or cutting corners
 
 ## 2.1.0 - 2026-12-09

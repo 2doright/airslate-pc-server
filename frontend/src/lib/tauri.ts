@@ -87,10 +87,16 @@ export interface AppBootstrapDto {
   effectiveBindings: BindingDto[];
   sessionStatus: { hasActiveSession: boolean };
   usbStatus: UsbStatusEvent;
+  wirelessStatus: WirelessStatusEvent;
 }
 
 export interface SessionStatusEvent {
   hasActiveSession: boolean;
+}
+
+export interface WirelessStatusEvent {
+  state: 'ready' | 'error';
+  detail: string;
 }
 
 export interface UsbStatusEvent {
