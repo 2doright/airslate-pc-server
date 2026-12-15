@@ -13,6 +13,7 @@ use crate::{
     desktop_bridge::app_update::PendingUpdate,
     error::AppError,
     usb_accessory::USB_STATUS_CHANGED_EVENT,
+    wireless::WIRELESS_STATUS_CHANGED_EVENT,
 };
 
 const MAIN_WINDOW_LABEL: &str = "main";
@@ -84,6 +85,7 @@ pub fn run() -> Result<(), AppError> {
             let context = app::initialize()?;
             let session_status_events = context.session_lifecycle.status_bus().subscribe()?;
             let usb_status_events = context.usb_status_bus.subscribe();
+            let wireless_status_events = context.wireless_status_bus.subscribe();
             app::start_services(&context)?;
             app.manage(context);
             let handle = app.handle();
@@ -101,6 +103,17 @@ pub fn run() -> Result<(), AppError> {
                 while let Ok(event) = usb_status_events.recv() {
                     if let Err(error) = usb_event_handle.emit(USB_STATUS_CHANGED_EVENT, event) {
                         tracing::warn!(error = %error, "USB status event delivery stopped");
+                        break;
+                    }
+                }
+            });
+            let wireless_event_handle = handle.clone();
+            thread::spawn(move || {
+                while let Ok(event) = wireless_status_events.recv() {
+                    if let Err(error) =
+                        wireless_event_handle.emit(WIRELESS_STATUS_CHANGED_EVENT, event)
+                    {
+                        tracing::warn!(error = %error, "wireless status event delivery stopped");
                         break;
                     }
                 }

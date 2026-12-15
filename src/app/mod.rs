@@ -11,13 +11,14 @@ use tracing::info;
 use crate::{
     config::{Config, config_path},
     error::AppError,
-    handshake::HandshakeService,
+    handshake::{HANDSHAKE_PORT, HandshakeService},
     input_pipeline::StylusInputPipeline,
     native_input::{create_pen_injector, create_shortcut_executor},
     radial_overlay::RadialOverlayService,
     session::SessionService,
-    udp_ingest::{IncomingEventSink, UdpIngestService},
+    udp_ingest::{IncomingEventSink, STYLUS_DATA_PORT, UdpIngestService},
     usb_accessory::{UsbAccessoryService, UsbSessionControl, UsbStatusBus},
+    wireless::WirelessStatusBus,
     workspace::WorkspaceService,
 };
 
@@ -32,6 +33,7 @@ pub struct AppContext {
     pub session_lifecycle: Arc<SessionLifecycle>,
     pub usb_status_bus: Arc<UsbStatusBus>,
     pub usb_session_control: Arc<UsbSessionControl>,
+    pub wireless_status_bus: Arc<WirelessStatusBus>,
     _radial_overlay: Arc<RadialOverlayService>,
 }
 
@@ -85,6 +87,7 @@ pub fn initialize() -> Result<AppContext, AppError> {
     ));
     let usb_status_bus = UsbStatusBus::shared(config.wired_connection_enabled);
     let usb_session_control = UsbSessionControl::shared_with_gate(wired_gate);
+    let wireless_status_bus = WirelessStatusBus::shared();
 
     Ok(AppContext {
         config_path: path,
@@ -93,6 +96,7 @@ pub fn initialize() -> Result<AppContext, AppError> {
         session_lifecycle,
         usb_status_bus,
         usb_session_control,
+        wireless_status_bus,
         _radial_overlay: radial_overlay,
     })
 }
@@ -108,17 +112,43 @@ pub fn start_services(context: &AppContext) -> Result<(), AppError> {
         context.usb_session_control.clone(),
     );
 
-    let _udp_thread = thread::spawn(move || {
-        elevate_realtime_thread_priority();
-        if let Err(error) = udp_ingest.run() {
-            tracing::warn!(error = %error, "udp ingest service stopped");
+    match UdpIngestService::bind() {
+        Ok(socket) => {
+            let status_bus = context.wireless_status_bus.clone();
+            let _udp_thread = thread::spawn(move || {
+                elevate_realtime_thread_priority();
+                if let Err(error) = udp_ingest.serve(socket) {
+                    tracing::warn!(error = %error, "udp ingest service stopped");
+                    let detail = format!("无线数据服务（UDP {STYLUS_DATA_PORT}）异常停止：{error}");
+                    status_bus.report_udp_error(detail);
+                }
+            });
         }
-    });
-    let _handshake_thread = thread::spawn(move || {
-        if let Err(error) = handshake.run() {
-            tracing::warn!(error = %error, "handshake service stopped");
+        Err(error) => {
+            tracing::warn!(error = %error, "failed to bind udp ingest socket");
+            let detail = format!("无法监听无线数据端口 UDP {STYLUS_DATA_PORT}：{error}");
+            context.wireless_status_bus.report_udp_error(detail);
         }
-    });
+    }
+
+    match HandshakeService::bind() {
+        Ok(listener) => {
+            let status_bus = context.wireless_status_bus.clone();
+            let _handshake_thread = thread::spawn(move || {
+                if let Err(error) = handshake.serve(listener) {
+                    tracing::warn!(error = %error, "handshake service stopped");
+                    let detail = format!("无线握手服务（TCP {HANDSHAKE_PORT}）异常停止：{error}");
+                    status_bus.report_handshake_error(detail);
+                }
+            });
+        }
+        Err(error) => {
+            tracing::warn!(error = %error, "failed to bind handshake listener");
+            let detail = format!("无法监听无线握手端口 TCP {HANDSHAKE_PORT}：{error}");
+            context.wireless_status_bus.report_handshake_error(detail);
+        }
+    }
+
     let _usb_thread = thread::spawn(move || {
         elevate_realtime_thread_priority();
         usb_accessory.run();

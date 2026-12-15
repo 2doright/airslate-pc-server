@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, CircleHelp, Copy, Monitor, RefreshCw, TriangleAlert, Usb, Wifi } from 'lucide-react';
-import type { AppBootstrapDto, UsbStatusEvent } from '../lib/tauri';
+import type { AppBootstrapDto, UsbStatusEvent, WirelessStatusEvent } from '../lib/tauri';
 import { setSelectedMonitor } from '../lib/tauri';
 import { cn } from '../lib/cn';
 import { Badge, Button, Card, IconButton, Section, StatusDot, Switch, onRadioGroupKeyDown, useDismiss } from './ui';
@@ -18,6 +18,7 @@ sudo udevadm settle`;
 export function ConnectionPage(props: {
   data: AppBootstrapDto;
   usbStatus: UsbStatusEvent;
+  wirelessStatus: WirelessStatusEvent;
   busyKey: string | null;
   runAction: (key: string, action: () => Promise<unknown>) => Promise<void>;
   refreshingIpv4: boolean;
@@ -34,6 +35,7 @@ export function ConnectionPage(props: {
       <div className="connection-grid">
         <NetworkCard
           addresses={props.data.ipv4Values}
+          status={props.wirelessStatus}
           refreshing={props.refreshingIpv4}
           onRefresh={props.onRefreshIpv4}
           onCopy={props.onCopy}
@@ -85,9 +87,16 @@ export function ConnectionPage(props: {
   );
 }
 
-function NetworkCard(props: { addresses: string[]; refreshing: boolean; onRefresh: () => void; onCopy: (text: string) => Promise<boolean> }) {
+function NetworkCard(props: {
+  addresses: string[];
+  status: WirelessStatusEvent;
+  refreshing: boolean;
+  onRefresh: () => void;
+  onCopy: (text: string) => Promise<boolean>;
+}) {
   const [primary, ...others] = props.addresses;
   const [copiedAddress, setCopiedAddress] = useState<string | null>(null);
+  const ready = props.status.state === 'ready';
   const copied = primary !== undefined && copiedAddress === primary;
 
   useEffect(() => {
@@ -101,7 +110,7 @@ function NetworkCard(props: { addresses: string[]; refreshing: boolean; onRefres
       <header className="tile__header">
         <span className="tile__label"><Wifi aria-hidden="true" />无线连接</span>
         <div className="tile__actions">
-          {primary ? (
+          {ready && primary ? (
             <IconButton label={copied ? '已复制' : '复制地址'} onClick={() => void props.onCopy(primary).then((ok) => setCopiedAddress(ok ? primary : null))}>
               {copied ? <Check /> : <Copy />}
             </IconButton>
@@ -111,7 +120,15 @@ function NetworkCard(props: { addresses: string[]; refreshing: boolean; onRefres
           </IconButton>
         </div>
       </header>
-      {primary ? (
+      {!ready ? (
+        <div className="tile__status" role="status" aria-live="polite">
+          <div className="tile__value">
+            <StatusDot tone="danger" />
+            无线服务异常
+          </div>
+          <p className="tile__detail" title={props.status.detail}>{props.status.detail}</p>
+        </div>
+      ) : primary ? (
         <>
           <div className="tile__value tile__value--address">{primary}</div>
           <p className="tile__detail">在设备的 AirSlate 中输入此地址并连接</p>

@@ -91,6 +91,39 @@ function Test-ServerReady {
     $listeners.Count -eq 1 -and $listeners[0].OwningProcess -eq $servers[0].Id
 }
 
+function Assert-FirewallRule([string] $RuleName, [string] $Protocol, [string] $LocalPort) {
+    $rules = @(Get-NetFirewallRule -DisplayName $RuleName -ErrorAction SilentlyContinue)
+    if ($rules.Count -ne 1) {
+        throw "Expected exactly 1 firewall rule named '$RuleName', found $($rules.Count)"
+    }
+    $rule = $rules[0]
+    $app = [System.Environment]::ExpandEnvironmentVariables(($rule | Get-NetFirewallApplicationFilter).Program)
+    $port = $rule | Get-NetFirewallPortFilter
+    if ($rule.Enabled -ne 'True' -or $rule.Direction -ne 'Inbound' -or $rule.Action -ne 'Allow' -or $rule.Profile -ne 'Any') {
+        throw "Firewall rule '$RuleName' has unexpected policy: Enabled=$($rule.Enabled) Direction=$($rule.Direction) Action=$($rule.Action) Profile=$($rule.Profile)"
+    }
+    if ($port.Protocol -ne $Protocol -or $port.LocalPort -ne $LocalPort) {
+        throw "Firewall rule '$RuleName' has unexpected port filter: Protocol=$($port.Protocol) LocalPort=$($port.LocalPort)"
+    }
+    if ([System.IO.Path]::GetFullPath($app) -ine [System.IO.Path]::GetFullPath($executable)) {
+        throw "Firewall rule '$RuleName' points to '$app', expected '$executable'"
+    }
+}
+
+function Assert-ManagedFirewallRulesPresent {
+    Assert-FirewallRule 'AirSlate PC Server (TCP 48562)' 'TCP' '48562'
+    Assert-FirewallRule 'AirSlate PC Server (UDP 48563)' 'UDP' '48563'
+}
+
+function Assert-ManagedFirewallRulesAbsent {
+    foreach ($name in @('AirSlate PC Server (TCP 48562)', 'AirSlate PC Server (UDP 48563)')) {
+        $remaining = @(Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue)
+        if ($remaining.Count -ne 0) {
+            throw "Expected firewall rule '$name' to be removed on uninstall, found $($remaining.Count)"
+        }
+    }
+}
+
 # Tauri restores the unpatched build output after bundling. Use the actual MSI payload
 # as the expected installed binary, including its package-type marker.
 $payloadDirectory = Join-Path $env:RUNNER_TEMP 'airslate-msi-payload'
@@ -106,12 +139,21 @@ $oldInstaller = Join-Path $logDirectory.FullName 'AirSlate-PC-Server_1.8.0_windo
 Invoke-Msi @('/i', "`"$oldInstaller`"") 'install-old.log'
 $oldServer = Start-AirSlate 'old-autostart' -Autostart
 Wait-Until { Test-ServerReady } 'the released server to listen'
+# Seed stale Public-only allow and explicit block rules like an older Windows Security Alert prompt leaves behind.
+New-NetFirewallRule -DisplayName 'AirSlate PC Server Stale Public' -Direction Inbound -Action Allow -Program $executable -Profile Public -Protocol TCP | Out-Null
+New-NetFirewallRule -DisplayName 'AirSlate PC Server Stale Block' -Direction Inbound -Action Block -Program $executable -Profile Private -Protocol TCP | Out-Null
 Invoke-Msi @('/i', "`"$($installer.FullName)`"") 'upgrade.log'
 if ((Get-FileHash $executable).Hash -ne (Get-FileHash $expectedExecutable[0].FullName).Hash) {
     throw 'Manual upgrade did not install the newly built executable'
 }
 $oldServer.Refresh()
 if (-not $oldServer.HasExited) { throw 'Manual upgrade left the old background process running' }
+Assert-ManagedFirewallRulesPresent
+foreach ($staleName in @('AirSlate PC Server Stale Public', 'AirSlate PC Server Stale Block')) {
+    if (@(Get-NetFirewallRule -DisplayName $staleName -ErrorAction SilentlyContinue).Count -ne 0) {
+        throw "Upgrade did not clear stale firewall rule '$staleName' for the installed executable"
+    }
+}
 
 # Launch concurrently from a stopped state, including an autostart invocation.
 $launches = @(Start-AirSlate 'cold-autostart' -Autostart)
@@ -155,4 +197,7 @@ if ((Get-Process airslate_pc_server).Id -ne $autostartServer.Id) {
 }
 Invoke-Msi @('/i', "`"$($installer.FullName)`"") 'close-autostart.log'
 Wait-Until { @(Get-Process airslate_pc_server -ErrorAction SilentlyContinue).Count -eq 0 } 'the autostart server to exit'
+Assert-ManagedFirewallRulesPresent
+Invoke-Msi @('/x', "`"$($installer.FullName)`"") 'uninstall.log'
+Assert-ManagedFirewallRulesAbsent
 Write-Output 'Windows lifecycle tests passed'

@@ -13,6 +13,7 @@ mod session;
 mod shortcut;
 mod udp_ingest;
 mod usb_accessory;
+mod wireless;
 mod workspace;
 
 use std::process::ExitCode;

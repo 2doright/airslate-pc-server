@@ -354,6 +354,80 @@
           <Custom Action="LaunchApplication" After="InstallFinalize">AUTOLAUNCHAPP AND NOT Installed</Custom>
         </InstallExecuteSequence>
 
+        <!-- Register Windows Defender Firewall inbound rules for TCP 48562 and UDP 48563 across all profiles. -->
+        <SetProperty Id="ClearAirSlateFirewallRules"
+                     Value="&quot;[SystemFolder]netsh.exe&quot; advfirewall firewall delete rule name=all dir=in program=&quot;[#Path]&quot;"
+                     Before="ClearAirSlateFirewallRules"
+                     Sequence="execute">
+            NOT(REMOVE)
+        </SetProperty>
+        <CustomAction Id="ClearAirSlateFirewallRules"
+                      BinaryKey="WixCA"
+                      DllEntry="WixQuietExec"
+                      Execute="deferred"
+                      Impersonate="no"
+                      Return="ignore" />
+
+        <SetProperty Id="DeleteTcpFirewallRule"
+                     Value="&quot;[SystemFolder]netsh.exe&quot; advfirewall firewall delete rule name=&quot;AirSlate PC Server (TCP 48562)&quot;"
+                     Before="DeleteTcpFirewallRule"
+                     Sequence="execute">
+            <![CDATA[NOT(REMOVE) OR ((REMOVE = "ALL") AND NOT UPGRADINGPRODUCTCODE)]]>
+        </SetProperty>
+        <CustomAction Id="DeleteTcpFirewallRule"
+                      BinaryKey="WixCA"
+                      DllEntry="WixQuietExec"
+                      Execute="deferred"
+                      Impersonate="no"
+                      Return="ignore" />
+
+        <SetProperty Id="DeleteUdpFirewallRule"
+                     Value="&quot;[SystemFolder]netsh.exe&quot; advfirewall firewall delete rule name=&quot;AirSlate PC Server (UDP 48563)&quot;"
+                     Before="DeleteUdpFirewallRule"
+                     Sequence="execute">
+            <![CDATA[NOT(REMOVE) OR ((REMOVE = "ALL") AND NOT UPGRADINGPRODUCTCODE)]]>
+        </SetProperty>
+        <CustomAction Id="DeleteUdpFirewallRule"
+                      BinaryKey="WixCA"
+                      DllEntry="WixQuietExec"
+                      Execute="deferred"
+                      Impersonate="no"
+                      Return="ignore" />
+
+        <SetProperty Id="AddTcpFirewallRule"
+                     Value="&quot;[SystemFolder]netsh.exe&quot; advfirewall firewall add rule name=&quot;AirSlate PC Server (TCP 48562)&quot; dir=in action=allow program=&quot;[#Path]&quot; protocol=tcp localport=48562 profile=any enable=yes"
+                     Before="AddTcpFirewallRule"
+                     Sequence="execute">
+            NOT(REMOVE)
+        </SetProperty>
+        <CustomAction Id="AddTcpFirewallRule"
+                      BinaryKey="WixCA"
+                      DllEntry="WixQuietExec"
+                      Execute="deferred"
+                      Impersonate="no"
+                      Return="ignore" />
+
+        <SetProperty Id="AddUdpFirewallRule"
+                     Value="&quot;[SystemFolder]netsh.exe&quot; advfirewall firewall add rule name=&quot;AirSlate PC Server (UDP 48563)&quot; dir=in action=allow program=&quot;[#Path]&quot; protocol=udp localport=48563 profile=any enable=yes"
+                     Before="AddUdpFirewallRule"
+                     Sequence="execute">
+            NOT(REMOVE)
+        </SetProperty>
+        <CustomAction Id="AddUdpFirewallRule"
+                      BinaryKey="WixCA"
+                      DllEntry="WixQuietExec"
+                      Execute="deferred"
+                      Impersonate="no"
+                      Return="ignore" />
+
+        <InstallExecuteSequence>
+          <Custom Action="ClearAirSlateFirewallRules" After="InstallFiles">NOT(REMOVE)</Custom>
+          <Custom Action="DeleteTcpFirewallRule" After="ClearAirSlateFirewallRules"><![CDATA[NOT(REMOVE) OR ((REMOVE = "ALL") AND NOT UPGRADINGPRODUCTCODE)]]></Custom>
+          <Custom Action="DeleteUdpFirewallRule" After="DeleteTcpFirewallRule"><![CDATA[NOT(REMOVE) OR ((REMOVE = "ALL") AND NOT UPGRADINGPRODUCTCODE)]]></Custom>
+          <Custom Action="AddTcpFirewallRule" After="DeleteUdpFirewallRule">NOT(REMOVE)</Custom>
+          <Custom Action="AddUdpFirewallRule" After="AddTcpFirewallRule">NOT(REMOVE)</Custom>
+        </InstallExecuteSequence>
+
         <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLDIR]" After="CostFinalize"/>
     </Product>
 </Wix>
