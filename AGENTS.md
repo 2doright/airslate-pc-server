@@ -17,14 +17,9 @@
 代码编写完成后更新`CHANGELOG.md`
 随后通过PR进行远程CI验证(除非用户表示要本地进行)
 ### CI调试
-- 修改项目工程代码后必须通过PR执行一系列远程真实语法检查、测试等
+- 修改项目工程代码后必须通过PR执行一系列远程真实语法检查、测试、编译等
 - 仅当用户明确表示本地build时，才进行build
 
-## 命令
-前端检查:npm --prefix ./frontend run build
-编译:cargo tauri build
-语法检查:cargo check
-测试:cargo test
 ## 发布
 - release：`major.minor.patch`tag触发
 - prelease：tag`major.minor.patch-beta.N`tag触发
