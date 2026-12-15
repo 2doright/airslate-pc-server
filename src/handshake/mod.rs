@@ -548,7 +548,10 @@ mod tests {
             ErrorKind::NetworkUnreachable,
             ErrorKind::HostUnreachable,
         ] {
-            assert!(is_transient_accept_error(&io::Error::new(kind, "transient")));
+            assert!(is_transient_accept_error(&io::Error::new(
+                kind,
+                "transient"
+            )));
         }
 
         let fatal = io::Error::new(ErrorKind::InvalidInput, "fatal");
