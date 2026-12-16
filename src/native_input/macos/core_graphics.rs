@@ -91,13 +91,25 @@ unsafe extern "C" {
     pub(super) fn CFRelease(cf: *const c_void);
 }
 
+pub(super) fn has_post_event_access() -> bool {
+    // SAFETY: `CGPreflightPostEventAccess` takes no arguments, retains no Rust-owned data, and
+    // is safe to call from any thread to query the current TCC post-event permission state.
+    unsafe { CGPreflightPostEventAccess() }
+}
+
+pub(super) fn request_post_event_access() -> bool {
+    if has_post_event_access() {
+        return true;
+    }
+
+    // SAFETY: `CGRequestPostEventAccess` takes no arguments and retains no Rust-owned data.
+    // Callers dispatch this to the main thread when a session connects so macOS can present its
+    // permission prompt without interrupting the first pen stroke.
+    unsafe { CGRequestPostEventAccess() || CGPreflightPostEventAccess() }
+}
+
 pub(super) fn ensure_post_event_access() -> Result<(), AppError> {
-    // SAFETY: Both CoreGraphics functions take no arguments, retain no Rust-owned data, and are
-    // safe to call from the input worker before it creates or posts synthetic events.
-    let granted = unsafe {
-        CGPreflightPostEventAccess() || CGRequestPostEventAccess() || CGPreflightPostEventAccess()
-    };
-    if granted {
+    if has_post_event_access() {
         Ok(())
     } else {
         Err(AppError::MacosInputPermissionDenied)

@@ -92,6 +92,10 @@ pub fn run() -> Result<(), AppError> {
             let event_handle = handle.clone();
             thread::spawn(move || {
                 while let Ok(event) = session_status_events.recv() {
+                    #[cfg(target_os = "macos")]
+                    if event.has_active_session {
+                        request_macos_input_permission(&event_handle);
+                    }
                     if let Err(error) = event_handle.emit(SESSION_STATUS_CHANGED_EVENT, event) {
                         tracing::warn!(error = %error, "session status event delivery stopped");
                         break;
@@ -147,6 +151,26 @@ fn is_autostart(mut args: impl Iterator<Item = String>) -> bool {
 
 fn should_keep_running(exit_code: Option<i32>) -> bool {
     exit_code.is_none()
+}
+
+#[cfg(target_os = "macos")]
+fn request_macos_input_permission(app: &AppHandle) {
+    if crate::native_input::has_input_permission() {
+        return;
+    }
+
+    if let Err(error) = app.run_on_main_thread(|| {
+        let granted = crate::native_input::request_input_permission();
+        tracing::info!(
+            granted,
+            "requested macOS input control permission on session connect"
+        );
+    }) {
+        tracing::warn!(
+            %error,
+            "failed to dispatch macOS input control permission request to main thread"
+        );
+    }
 }
 
 fn start_window_requests(app: &AppHandle, receiver: mpsc::Receiver<()>) -> Result<(), AppError> {
