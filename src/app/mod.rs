@@ -119,7 +119,8 @@ pub fn start_services(context: &AppContext) -> Result<(), AppError> {
                 elevate_realtime_thread_priority();
                 if let Err(error) = udp_ingest.serve(socket) {
                     tracing::warn!(error = %error, "udp ingest service stopped");
-                    let detail = format!("局域网数据服务（UDP {STYLUS_DATA_PORT}）异常停止：{error}");
+                    let detail =
+                        format!("局域网数据服务（UDP {STYLUS_DATA_PORT}）异常停止：{error}");
                     status_bus.report_udp_error(detail);
                 }
             });
