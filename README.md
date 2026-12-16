@@ -96,7 +96,7 @@ AirSlate 把鸿蒙设备变成电脑的数位板。鸿蒙端安装 **AirSlate**�
 
 ### macOS 上没有反应
 
-需要在「系统设置 → 隐私与安全性 → 辅助功能」中授权 PC Server，详见 [macOS 指南](docs/macos/README.md)。
+需要在「系统设置 → 隐私与安全性」中为 PC Server 授予输入控制权限（按系统版本分别位于「辅助功能」、「设备控制和数据访问」或「系统与应用保护覆盖」），详见 [macOS 指南](docs/macos/README.md)。
 
 ## Star History
 
