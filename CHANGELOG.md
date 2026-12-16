@@ -1,7 +1,8 @@
 # CHANGELOG
 
-## Unreleased
+## 2.1.1 - 2026-12-16
 
+- rename "无线连接" to "局域网连接" in the Connection page, status messages, and README
 - refactor the desktop shell into a full-width top toolbar with the sidebar below it so the collapsed icon rail stays 60px wide on macOS and no longer places a vertical divider flush against the traffic light buttons
 - request macOS input control permission on the main thread when a wireless or wired session connects (instead of waiting for the first pen stroke) and ship `NSLocalNetworkUsageDescription` in the macOS `Info.plist`
 - register all-profile Windows Defender Firewall inbound rules for TCP 48562 and UDP 48563 during MSI install/upgrade (replacing prior inbound rules for the installed executable) and remove the managed rules on uninstall
