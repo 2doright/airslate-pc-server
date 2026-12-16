@@ -107,64 +107,66 @@ export function Shell(props: {
 
   return (
     <div className={cn('app', IS_MACOS && 'app--macos', !pinned && 'app--sidebar-collapsed')}>
-      <div className="sidebar-slot">
-        <aside
-          ref={asideRef}
-          className={cn('sidebar', rail && 'sidebar--rail', !pinned && !rail && 'sidebar--peek')}
-          onMouseEnter={() => onPointerPresence(true)}
-          onMouseLeave={() => onPointerPresence(false)}
-          onFocusCapture={onFocusChange}
-          onBlurCapture={onFocusChange}
-        >
-          <div className="sidebar__header" data-tauri-drag-region>
-            <button
-              type="button"
-              className="sidebar-toggle-button"
-              aria-label={pinLabel}
-              aria-pressed={pinned}
-              title={pinLabel}
-              onClick={togglePinned}
-            >
-              {pinned ? <PanelLeftClose aria-hidden="true" /> : <PanelLeftOpen aria-hidden="true" />}
-            </button>
-            <span className="brand__name" data-tauri-drag-region>{props.brandName}</span>
-          </div>
-          <nav className="sidebar__nav" aria-label="主导航">
-            {props.navGroups.map((group, index) => (
-              <section key={group.key} className="nav-group" aria-label={group.label}>
-                {index > 0 ? <div className="sidebar__divider" role="separator" /> : null}
-                {group.label ? <h2 className="nav-group__label">{group.label}</h2> : null}
-                <NavList items={group.items} rail={rail} />
-              </section>
-            ))}
-          </nav>
-          <div className="sidebar__footer">
-            {props.sidebarNotice(rail)}
-            <div className="sidebar__divider" role="separator" />
-            <nav aria-label="应用">
-              <NavList items={props.footerNav} rail={rail} />
-            </nav>
-            <div className="sidebar__divider" role="separator" />
-            {props.sidebarStatus(rail)}
-          </div>
-        </aside>
-      </div>
+      <header className="toolbar" data-tauri-drag-region>
+        <div className="toolbar__brand" data-tauri-drag-region>
+          <button
+            type="button"
+            className="sidebar-toggle-button"
+            aria-label={pinLabel}
+            aria-pressed={pinned}
+            title={pinLabel}
+            onClick={togglePinned}
+          >
+            {pinned ? <PanelLeftClose aria-hidden="true" /> : <PanelLeftOpen aria-hidden="true" />}
+          </button>
+          <span className="toolbar__brand-name" data-tauri-drag-region>{props.brandName}</span>
+        </div>
+        <span className="toolbar__divider" aria-hidden="true" data-tauri-drag-region />
+        <h1 className="toolbar__title" data-tauri-drag-region>
+          {props.titleParent ? (
+            <>
+              <span className="toolbar__crumb" data-tauri-drag-region>{props.titleParent}</span>
+              <ChevronRight className="toolbar__crumb-separator" aria-hidden="true" />
+            </>
+          ) : null}
+          {props.title}
+        </h1>
+        <div className="toolbar__spacer" data-tauri-drag-region />
+        {props.actions ? <div className="toolbar__actions">{props.actions}</div> : null}
+        {IS_MACOS ? null : <WindowControls onError={props.onWindowError} />}
+      </header>
 
-      <div className="main">
-        <header className="toolbar" data-tauri-drag-region>
-          <h1 className="toolbar__title" data-tauri-drag-region>
-            {props.titleParent ? (
-              <>
-                <span className="toolbar__crumb" data-tauri-drag-region>{props.titleParent}</span>
-                <ChevronRight className="toolbar__crumb-separator" aria-hidden="true" data-tauri-drag-region />
-              </>
-            ) : null}
-            {props.title}
-          </h1>
-          <div className="toolbar__spacer" data-tauri-drag-region />
-          {props.actions ? <div className="toolbar__actions">{props.actions}</div> : null}
-          {IS_MACOS ? null : <WindowControls onError={props.onWindowError} />}
-        </header>
+      <div className="app__body">
+        <div className="sidebar-slot">
+          <aside
+            ref={asideRef}
+            className={cn('sidebar', rail && 'sidebar--rail', !pinned && !rail && 'sidebar--peek')}
+            onMouseEnter={() => onPointerPresence(true)}
+            onMouseLeave={() => onPointerPresence(false)}
+            onFocusCapture={onFocusChange}
+            onBlurCapture={onFocusChange}
+          >
+            <nav className="sidebar__nav" aria-label="主导航">
+              {props.navGroups.map((group, index) => (
+                <section key={group.key} className="nav-group" aria-label={group.label}>
+                  {index > 0 ? <div className="sidebar__divider" role="separator" /> : null}
+                  {group.label ? <h2 className="nav-group__label">{group.label}</h2> : null}
+                  <NavList items={group.items} rail={rail} />
+                </section>
+              ))}
+            </nav>
+            <div className="sidebar__footer">
+              {props.sidebarNotice(rail)}
+              <div className="sidebar__divider" role="separator" />
+              <nav aria-label="应用">
+                <NavList items={props.footerNav} rail={rail} />
+              </nav>
+              <div className="sidebar__divider" role="separator" />
+              {props.sidebarStatus(rail)}
+            </div>
+          </aside>
+        </div>
+
         <main className="content">
           <div className="content__inner">{props.children}</div>
         </main>
