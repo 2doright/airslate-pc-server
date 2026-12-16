@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- refactor the desktop shell into a full-width top toolbar with the sidebar below it so the collapsed icon rail stays 60px wide on macOS and no longer places a vertical divider flush against the traffic light buttons
 - request macOS input control permission on the main thread when a wireless or wired session connects (instead of waiting for the first pen stroke) and ship `NSLocalNetworkUsageDescription` in the macOS `Info.plist`
 - register all-profile Windows Defender Firewall inbound rules for TCP 48562 and UDP 48563 during MSI install/upgrade (replacing prior inbound rules for the installed executable) and remove the managed rules on uninstall
 - bound TCP handshake reads/writes with per-connection deadlines, handle handshakes in bounded concurrent workers, and keep TCP accept and UDP receive loops alive across transient or oversized-datagram errors

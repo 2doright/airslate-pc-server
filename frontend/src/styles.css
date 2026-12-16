@@ -231,11 +231,14 @@ pre {
 .app {
   --sidebar-collapsed-width: 60px;
   display: flex;
+  flex-direction: column;
   height: 100%;
 }
 
-.app--macos {
-  --sidebar-collapsed-width: 78px;
+.app__body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
 }
 
 .sidebar-slot {
@@ -251,7 +254,7 @@ pre {
   display: flex;
   flex-direction: column;
   width: var(--sidebar-width);
-  padding: 0 10px 10px;
+  padding: 10px;
   overflow: hidden;
   border-right: 1px solid var(--border);
   background: var(--bg-window);
@@ -264,20 +267,6 @@ pre {
 
 .sidebar--peek {
   box-shadow: var(--shadow-popover);
-}
-
-.sidebar__header {
-  display: flex;
-  align-items: center;
-  height: var(--toolbar-height);
-  padding: 0 3px;
-  flex-shrink: 0;
-}
-
-.app--macos .sidebar__header {
-  align-items: flex-end;
-  height: 88px;
-  padding-bottom: 6px;
 }
 
 .sidebar-toggle-button {
@@ -302,18 +291,18 @@ pre {
   color: var(--text);
 }
 
-.brand__name {
+.toolbar__brand-name {
   margin-left: 8px;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 650;
   letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
 .sidebar__nav {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-top: 6px;
 }
 
 .sidebar__divider {
@@ -478,13 +467,6 @@ pre {
   flex-basis: var(--sidebar-collapsed-width);
 }
 
-.sidebar--rail .sidebar__header {
-  justify-content: center;
-  padding-right: 0;
-  padding-left: 0;
-}
-
-.sidebar--rail .brand__name,
 .sidebar--rail .nav-item__label {
   display: none;
 }
@@ -661,27 +643,36 @@ pre {
   opacity: 0;
 }
 
-.main {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  background: var(--bg-main);
-}
-
 .toolbar {
+  position: relative;
+  z-index: 30;
   display: flex;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
   height: var(--toolbar-height);
-  padding-left: 32px;
+  padding-left: 15px;
   border-bottom: 1px solid var(--border);
+  background: var(--bg-window);
 }
 
 .app--macos .toolbar {
-  height: 52px;
-  padding-right: 20px;
+  padding-left: 92px;
+  padding-right: 12px;
+}
+
+.toolbar__brand {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.toolbar__divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 6px;
+  flex-shrink: 0;
+  background: var(--border-strong);
 }
 
 .toolbar__title {
@@ -691,6 +682,7 @@ pre {
   font-size: 14px;
   font-weight: 600;
   letter-spacing: -0.005em;
+  white-space: nowrap;
 }
 
 .toolbar__crumb {
@@ -702,6 +694,7 @@ pre {
   width: 14px;
   height: 14px;
   color: var(--text-tertiary);
+  pointer-events: none;
 }
 
 .toolbar__spacer {
@@ -756,8 +749,10 @@ pre {
 
 .content {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  background: var(--bg-main);
   scrollbar-gutter: stable;
 }
 
