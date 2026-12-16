@@ -38,3 +38,13 @@ pub fn create_pen_injector(
 pub fn create_shortcut_executor(workspace: &WorkspaceService) -> Arc<dyn ShortcutExecutor> {
     platform::create_shortcut_executor(workspace)
 }
+
+#[cfg(target_os = "macos")]
+pub fn has_input_permission() -> bool {
+    macos::has_input_permission()
+}
+
+#[cfg(target_os = "macos")]
+pub fn request_input_permission() -> bool {
+    macos::request_input_permission()
+}

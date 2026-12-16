@@ -45,7 +45,7 @@ pub enum AppError {
     DesktopShell(String),
     #[cfg(target_os = "macos")]
     #[error(
-        "macOS Accessibility permission is required to inject input; grant AirSlate PC Server permission and restart the application"
+        "macOS input control permission is required to inject input; grant AirSlate PC Server permission in Privacy & Security and restart the application"
     )]
     MacosInputPermissionDenied,
     #[error("shortcut preset failed: {0}")]

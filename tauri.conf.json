@@ -42,6 +42,9 @@
         "template": "./assets/windows/tauri-main.wxs"
       }
     },
+    "macOS": {
+      "infoPlist": "./assets/macos/Info.plist"
+    },
     "linux": {
       "deb": {
         "files": {
