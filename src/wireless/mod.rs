@@ -47,7 +47,7 @@ impl WirelessStatusEvent {
     fn poisoned() -> Self {
         Self {
             state: WirelessStatusState::Error,
-            detail: "无线服务状态已损坏".to_owned(),
+            detail: "局域网服务状态已损坏".to_owned(),
         }
     }
 }

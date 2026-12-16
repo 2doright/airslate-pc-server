@@ -119,14 +119,14 @@ pub fn start_services(context: &AppContext) -> Result<(), AppError> {
                 elevate_realtime_thread_priority();
                 if let Err(error) = udp_ingest.serve(socket) {
                     tracing::warn!(error = %error, "udp ingest service stopped");
-                    let detail = format!("无线数据服务（UDP {STYLUS_DATA_PORT}）异常停止：{error}");
+                    let detail = format!("局域网数据服务（UDP {STYLUS_DATA_PORT}）异常停止：{error}");
                     status_bus.report_udp_error(detail);
                 }
             });
         }
         Err(error) => {
             tracing::warn!(error = %error, "failed to bind udp ingest socket");
-            let detail = format!("无法监听无线数据端口 UDP {STYLUS_DATA_PORT}：{error}");
+            let detail = format!("无法监听局域网数据端口 UDP {STYLUS_DATA_PORT}：{error}");
             context.wireless_status_bus.report_udp_error(detail);
         }
     }
@@ -137,14 +137,14 @@ pub fn start_services(context: &AppContext) -> Result<(), AppError> {
             let _handshake_thread = thread::spawn(move || {
                 if let Err(error) = handshake.serve(listener) {
                     tracing::warn!(error = %error, "handshake service stopped");
-                    let detail = format!("无线握手服务（TCP {HANDSHAKE_PORT}）异常停止：{error}");
+                    let detail = format!("局域网握手服务（TCP {HANDSHAKE_PORT}）异常停止：{error}");
                     status_bus.report_handshake_error(detail);
                 }
             });
         }
         Err(error) => {
             tracing::warn!(error = %error, "failed to bind handshake listener");
-            let detail = format!("无法监听无线握手端口 TCP {HANDSHAKE_PORT}：{error}");
+            let detail = format!("无法监听局域网握手端口 TCP {HANDSHAKE_PORT}：{error}");
             context.wireless_status_bus.report_handshake_error(detail);
         }
     }

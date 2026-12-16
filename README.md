@@ -21,10 +21,10 @@ AirSlate 把鸿蒙设备变成电脑的数位板。鸿蒙端安装 **AirSlate**�
    - macOS 首次打开需要授权，见 [macOS 指南](docs/macos/README.md)。
    - Linux 直接运行 AppImage 时，需要按「连接」页顶部的提示完成一次权限设置；deb 与 rpm 安装包会自动完成。
 2. **连接**：打开 PC Server 的「连接」页，任选一种方式：
-   - **无线**：两端连接同一个局域网，在 AirSlate 中输入「无线连接」卡片上的电脑地址。
+   - **局域网**：两端连接同一个局域网，在 AirSlate 中输入「局域网连接」卡片上的电脑地址。
    - **有线**：打开「有线连接」开关，用数据线连接电脑与鸿蒙设备，在 AirSlate 中发起有线连接并授权。
 
-   <img src="assets/screenshots/connection.webp" alt="连接页的无线连接与有线连接" width="720">
+   <img src="assets/screenshots/connection.webp" alt="连接页的局域网连接与有线连接" width="720">
 
 3. **开始绘画**：连接成功后，AirSlate 进入数位板界面，打开电脑上的绘图软件即可使用。
 
@@ -73,7 +73,7 @@ AirSlate 把鸿蒙设备变成电脑的数位板。鸿蒙端安装 **AirSlate**�
 
 ## 常见问题
 
-### 无线连接失败
+### 局域网连接失败
 
 两端必须在同一个局域网中。请确认电脑和鸿蒙设备连接的是同一个网络，并且路由器没有开启设备隔离（访客网络通常会开启）。
 

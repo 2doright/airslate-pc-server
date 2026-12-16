@@ -108,7 +108,7 @@ function NetworkCard(props: {
   return (
     <Card className="tile">
       <header className="tile__header">
-        <span className="tile__label"><Wifi aria-hidden="true" />无线连接</span>
+        <span className="tile__label"><Wifi aria-hidden="true" />局域网连接</span>
         <div className="tile__actions">
           {ready && primary ? (
             <IconButton label={copied ? '已复制' : '复制地址'} onClick={() => void props.onCopy(primary).then((ok) => setCopiedAddress(ok ? primary : null))}>
@@ -124,7 +124,7 @@ function NetworkCard(props: {
         <div className="tile__status" role="status" aria-live="polite">
           <div className="tile__value">
             <StatusDot tone="danger" />
-            无线服务异常
+            局域网服务异常
           </div>
           <p className="tile__detail" title={props.status.detail}>{props.status.detail}</p>
         </div>
