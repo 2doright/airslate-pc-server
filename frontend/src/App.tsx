@@ -261,7 +261,6 @@ export function App() {
       navGroups={[
         {
           key: 'modes',
-          label: '模式',
           items: [
             {
               key: 'tablet',
