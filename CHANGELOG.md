@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## Unreleased
+## 2.1.2 - 2026-12-17
 
 - center macOS overlay traffic lights inside the 48px top bar (`trafficLightPosition.y = 32`)
 - adopt dynamic macOS Dock visibility (`LSUIElement`, show Dock icon while the main window is open, hide back to menu bar when closed) and handle `RunEvent::Reopen` to re-activate the window from Dock clicks
