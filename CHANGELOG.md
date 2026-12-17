@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Unreleased
+
+- center macOS overlay traffic lights inside the 48px top bar (`trafficLightPosition.y = 32`)
+- adopt dynamic macOS Dock visibility (`LSUIElement`, show Dock icon while the main window is open, hide back to menu bar when closed) and handle `RunEvent::Reopen` to re-activate the window from Dock clicks
+- move the sidebar brand and collapse toggle back into the sidebar header (brand left, toggle right), size the expanded sidebar to its content width, anchor icons to eliminate expand/collapse jump, polish nav item & collapsed tray styling, and replace the LAN connection icon with a network icon
+
 ## 2.1.1 - 2026-12-16
 
 - rename "无线连接" to "局域网连接" in the Connection page, status messages, and README

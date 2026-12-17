@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ChevronRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { cn } from '../lib/cn';
 import { IS_MACOS } from '../lib/platform';
@@ -13,6 +13,8 @@ export type NavGroup = { key: string; label?: string; items: Array<NavItem | Nav
 const TOGGLE_SHORTCUT = IS_MACOS ? '⌘B' : 'Ctrl+B';
 const PEEK_OPEN_DELAY_MS = 120;
 const PEEK_CLOSE_DELAY_MS = 220;
+const MIN_SIDEBAR_WIDTH_PX = 152;
+const MAX_SIDEBAR_WIDTH_PX = 240;
 
 export function Shell(props: {
   brandName: string;
@@ -31,10 +33,36 @@ export function Shell(props: {
   const { pinned, setPinned, autoExpand } = props.sidebar;
   const canPeek = !pinned && autoExpand;
   const [peeking, setPeeking] = useState(false);
+  const [expandedWidth, setExpandedWidth] = useState<number | null>(null);
   const peekTimer = useRef<number | undefined>(undefined);
   const asideRef = useRef<HTMLElement>(null);
   const hovered = useRef(false);
   const rail = !pinned && !peeking;
+  const navMeasureKey = props.navGroups
+    .map((group) => `${group.label ?? ''}:${group.items.map((item) => ('children' in item ? `${item.label}[${item.children.map((child) => `${child.label}|${child.tag ?? ''}`).join(',')}]` : `${item.label}|${item.tag ?? ''}`)).join(';')}`)
+    .join('/');
+
+  // Measure the expanded sidebar's natural header+nav width before paint so width transitions stay
+  // numeric across WebKit/WebView2/WebKitGTK without shifting layout when footer status changes.
+  useLayoutEffect(() => {
+    const aside = asideRef.current;
+    if (!aside) return;
+
+    const wasRail = aside.classList.contains('sidebar--rail');
+    aside.classList.add('sidebar--measuring');
+    if (wasRail) aside.classList.remove('sidebar--rail');
+    aside.style.width = 'max-content';
+    const naturalWidth = Math.ceil(aside.getBoundingClientRect().width);
+    aside.style.width = '';
+    if (wasRail) aside.classList.add('sidebar--rail');
+    void aside.offsetWidth;
+    aside.classList.remove('sidebar--measuring');
+
+    if (naturalWidth > 0) {
+      const clamped = Math.min(MAX_SIDEBAR_WIDTH_PX, Math.max(MIN_SIDEBAR_WIDTH_PX, naturalWidth));
+      setExpandedWidth((current) => (current === clamped ? current : clamped));
+    }
+  }, [props.brandName, navMeasureKey]);
 
   // Keyboard focus is read from the live DOM, so a focused control that unmounts cannot leave it
   // stale, and a mouse click (which focuses without :focus-visible) does not hold the overlay open.
@@ -104,24 +132,16 @@ export function Shell(props: {
 
   const pinLabel = `${pinned ? '收起侧边栏' : '固定侧边栏'}（${TOGGLE_SHORTCUT}）`;
   const togglePinned = () => setPinned((value) => !value);
+  const appStyle = expandedWidth
+    ? ({ '--sidebar-width': `${expandedWidth}px` } as CSSProperties)
+    : undefined;
 
   return (
-    <div className={cn('app', IS_MACOS && 'app--macos', !pinned && 'app--sidebar-collapsed')}>
+    <div
+      className={cn('app', IS_MACOS && 'app--macos', !pinned && 'app--sidebar-collapsed')}
+      style={appStyle}
+    >
       <header className="toolbar" data-tauri-drag-region>
-        <div className="toolbar__brand" data-tauri-drag-region>
-          <button
-            type="button"
-            className="sidebar-toggle-button"
-            aria-label={pinLabel}
-            aria-pressed={pinned}
-            title={pinLabel}
-            onClick={togglePinned}
-          >
-            {pinned ? <PanelLeftClose aria-hidden="true" /> : <PanelLeftOpen aria-hidden="true" />}
-          </button>
-          <span className="toolbar__brand-name" data-tauri-drag-region>{props.brandName}</span>
-        </div>
-        <span className="toolbar__divider" aria-hidden="true" data-tauri-drag-region />
         <h1 className="toolbar__title" data-tauri-drag-region>
           {props.titleParent ? (
             <>
@@ -146,6 +166,19 @@ export function Shell(props: {
             onFocusCapture={onFocusChange}
             onBlurCapture={onFocusChange}
           >
+            <div className="sidebar__header">
+              <span className="sidebar__brand" aria-hidden={rail || undefined}>{props.brandName}</span>
+              <button
+                type="button"
+                className="sidebar-toggle-button"
+                aria-label={pinLabel}
+                aria-pressed={pinned}
+                title={pinLabel}
+                onClick={togglePinned}
+              >
+                {pinned ? <PanelLeftClose aria-hidden="true" /> : <PanelLeftOpen aria-hidden="true" />}
+              </button>
+            </div>
             <nav className="sidebar__nav" aria-label="主导航">
               {props.navGroups.map((group, index) => (
                 <section key={group.key} className="nav-group" aria-label={group.label}>

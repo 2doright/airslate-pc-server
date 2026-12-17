@@ -1,5 +1,7 @@
 use std::{env, sync::mpsc, thread};
 
+#[cfg(target_os = "macos")]
+use tauri::{ActivationPolicy, WindowEvent};
 use tauri::{
     AppHandle, Emitter, Manager, RunEvent, WebviewWindowBuilder,
     menu::{MenuBuilder, MenuItemBuilder},
@@ -88,6 +90,8 @@ pub fn run() -> Result<(), AppError> {
             let wireless_status_events = context.wireless_status_bus.subscribe();
             app::start_services(&context)?;
             app.manage(context);
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(ActivationPolicy::Accessory);
             let handle = app.handle();
             let event_handle = handle.clone();
             thread::spawn(move || {
@@ -134,15 +138,39 @@ pub fn run() -> Result<(), AppError> {
         .build(tauri::generate_context!())
         .map_err(|error| AppError::DesktopShell(error.to_string()))?;
 
-    app.run(|_app, event| {
-        if let RunEvent::ExitRequested { code, api, .. } = event
-            && should_keep_running(code)
-        {
-            api.prevent_exit();
-        }
+    app.run(|app, event| {
+        handle_run_event(app, event);
     });
 
     Ok(())
+}
+
+fn handle_run_event(
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] app: &AppHandle,
+    event: RunEvent,
+) {
+    match event {
+        RunEvent::ExitRequested { code, api, .. } if should_keep_running(code) => {
+            api.prevent_exit();
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Destroyed,
+            ..
+        } => {
+            if label == MAIN_WINDOW_LABEL
+                && let Err(error) = app.set_activation_policy(ActivationPolicy::Accessory)
+            {
+                tracing::warn!(%error, "failed to hide macOS dock icon");
+            }
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => {
+            request_main_window(app);
+        }
+        _ => {}
+    }
 }
 
 fn is_autostart(mut args: impl Iterator<Item = String>) -> bool {
@@ -268,6 +296,8 @@ fn show_main_window(app: &AppHandle) -> tauri::Result<()> {
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| tauri::Error::AssetNotFound(MAIN_WINDOW_LABEL.to_string()))?;
 
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(ActivationPolicy::Regular)?;
     window.restore_state(window_state_flags())?;
     window.show()?;
     window.unminimize()?;
