@@ -55,7 +55,7 @@
   --radius-md: 8px;
   --radius-lg: 12px;
 
-  --sidebar-width: 220px;
+  --sidebar-width: 180px;
   --toolbar-height: 48px;
   --ease: cubic-bezier(0.2, 0, 0, 1);
 }
@@ -229,7 +229,7 @@ pre {
    ========================================================================== */
 
 .app {
-  --sidebar-collapsed-width: 60px;
+  --sidebar-collapsed-width: 56px;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -254,7 +254,7 @@ pre {
   display: flex;
   flex-direction: column;
   width: var(--sidebar-width);
-  padding: 10px;
+  padding: 10px 8px;
   overflow: hidden;
   border-right: 1px solid var(--border);
   background: var(--bg-window);
@@ -267,6 +267,39 @@ pre {
 
 .sidebar--peek {
   box-shadow: var(--shadow-popover);
+}
+
+.sidebar__header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 34px;
+  margin-bottom: 6px;
+  padding: 0 4px 0 11px;
+  flex-shrink: 0;
+  transition: padding-left 180ms var(--ease), padding-right 180ms var(--ease), gap 180ms var(--ease);
+}
+
+.sidebar--rail .sidebar__header {
+  gap: 0;
+  padding-right: 5px;
+  padding-left: 4px;
+}
+
+.sidebar__brand {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  transition: opacity 120ms var(--ease);
+}
+
+.sidebar--rail .sidebar__brand {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .sidebar-toggle-button {
@@ -291,30 +324,22 @@ pre {
   color: var(--text);
 }
 
-.toolbar__brand-name {
-  margin-left: 8px;
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-}
-
 .sidebar__nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .sidebar__divider {
   height: 1px;
-  margin: 8px 8px;
+  margin: 10px 6px;
   background: var(--border);
 }
 
 .nav-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .nav-item {
@@ -322,14 +347,14 @@ pre {
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: var(--radius-md);
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 9px;
   color: var(--text-secondary);
   font-weight: 500;
   text-align: left;
   white-space: nowrap;
-  transition: background-color 120ms var(--ease), color 120ms var(--ease);
+  transition: background-color 120ms var(--ease), color 120ms var(--ease), box-shadow 120ms var(--ease);
 }
 
 .nav-item:hover {
@@ -341,21 +366,35 @@ pre {
 .nav-item--active:hover {
   background: var(--bg-card);
   color: var(--text);
-  box-shadow: var(--shadow-raised);
+  font-weight: 560;
+  box-shadow: 0 1px 2px rgba(16, 16, 24, 0.08), 0 0 0 0.5px var(--border-strong);
+}
+
+.nav-item--active .nav-item__icon {
+  color: var(--accent);
 }
 
 .nav-item__icon {
-  display: inline-flex;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  transition: color 120ms var(--ease);
 }
 
 .nav-item__icon svg {
   width: 16px;
   height: 16px;
   stroke-width: 1.8;
+  transition: width 180ms var(--ease), height 180ms var(--ease);
 }
 
 .nav-item__label {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  transition: opacity 120ms var(--ease);
 }
 
 .nav-group {
@@ -369,61 +408,63 @@ pre {
   align-items: center;
   gap: 10px;
   height: 32px;
-  padding: 0 10px;
+  padding: 0 11px;
   color: var(--text);
   font-weight: 600;
   white-space: nowrap;
+  transition: color 120ms var(--ease);
 }
 
 .nav-list--nested {
-  margin-left: 17px;
+  position: relative;
+  isolation: isolate;
+  margin: 6px 0 10px 18px;
   padding-left: 8px;
   border-left: 1px solid var(--border);
+  transition: margin-left 180ms var(--ease), padding-left 180ms var(--ease), border-left-color 180ms var(--ease);
 }
 
-/* The rail keeps every row at the same height and position as the expanded sidebar, so an item
-   never moves out from under the pointer when hovering expands it. */
+.nav-list--nested::before {
+  content: '';
+  position: absolute;
+  inset: -3px -3px;
+  z-index: -1;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-inset);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms var(--ease);
+}
+
+/* The rail keeps every row at the same height and icon X position as the expanded sidebar, so icons
+   stay anchored instead of jumping to the center during width transitions. */
 .sidebar--rail .nav-parent__row {
-  justify-content: center;
-  padding: 0;
   color: var(--text-tertiary);
 }
 
 .nav-parent__label {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  transition: opacity 120ms var(--ease);
 }
 
 /* Hidden visually in the rail but kept as the list's accessible name. */
 .sidebar--rail .nav-parent__label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
+  opacity: 0;
+  pointer-events: none;
 }
 
-/* In the rail a mode's pages sit in a shared tray beneath the mode's smaller, dimmed icon. The tray
-   spills into the 2px row gaps only, so rows keep their expanded positions and no neighbour is covered. */
+/* In the rail a mode's pages sit in a shared tray beneath the mode's smaller, dimmed icon. */
 .sidebar--rail .nav-list--nested {
-  position: relative;
-  isolation: isolate;
   margin-left: 0;
   padding-left: 0;
   border-left-color: transparent;
 }
 
 .sidebar--rail .nav-list--nested::before {
-  content: '';
-  position: absolute;
-  inset: -2px 0;
-  z-index: -1;
-  border-radius: 10px;
-  background: var(--bg-inset);
-}
-
-.sidebar--rail .nav-list--nested .nav-item {
-  width: 36px;
-  margin-inline: auto;
+  opacity: 1;
 }
 
 .sidebar--rail .nav-parent__row svg {
@@ -432,34 +473,39 @@ pre {
 }
 
 .nav-group__label {
-  padding: 2px 10px 6px;
+  padding: 2px 11px 6px;
   color: var(--text-tertiary);
   font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
+  transition: opacity 120ms var(--ease);
 }
 
 .sidebar--rail .nav-group__label {
-  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .nav-item__tag {
+  flex-shrink: 0;
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--bg-inset);
   color: var(--text-tertiary);
   font-size: 11px;
   font-weight: 500;
+  transition: opacity 120ms var(--ease);
 }
 
 .sidebar--rail .nav-item__tag {
-  display: none;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .sidebar__footer {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   margin-top: auto;
 }
 
@@ -468,16 +514,8 @@ pre {
 }
 
 .sidebar--rail .nav-item__label {
-  display: none;
-}
-
-.sidebar--rail .nav-item {
-  justify-content: center;
-  padding: 0;
-}
-
-.sidebar--rail .sidebar__divider {
-  margin: 8px 4px;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .sidebar-row,
@@ -487,9 +525,9 @@ pre {
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 32px;
-  padding: 0 6px 0 10px;
-  border-radius: var(--radius-md);
+  min-height: 34px;
+  padding: 0 8px 0 11px;
+  border-radius: 9px;
   color: var(--text-secondary);
   font-weight: 500;
   text-align: left;
@@ -536,9 +574,10 @@ pre {
 }
 
 .sidebar-row__label {
-  flex: 1;
+  flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: opacity 120ms var(--ease);
 }
 
 .sidebar-row--update {
@@ -564,11 +603,11 @@ pre {
 }
 
 .sidebar-status__title {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 auto;
   overflow: hidden;
   color: var(--text);
   text-overflow: ellipsis;
+  transition: opacity 120ms var(--ease);
 }
 
 /* Disconnect is the bare red unplug glyph of the 1.x console: no chrome around it, so the status
@@ -600,23 +639,26 @@ pre {
   opacity: 0.5;
 }
 
-.sidebar--rail .sidebar-row,
-.sidebar--rail .sidebar-status {
-  justify-content: center;
-  padding: 0;
-}
-
 .sidebar--rail .sidebar-row__label {
-  display: none;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* Visually hidden but still read by screen readers, so the live status keeps announcing. */
 .sidebar--rail .sidebar-status__title {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Freeze transitions across the sidebar subtree and exclude dynamic footer rows during layout measurement. */
+.sidebar--measuring,
+.sidebar--measuring *,
+.sidebar--measuring *::before {
+  transition: none;
+}
+
+.sidebar--measuring .sidebar__footer {
+  display: none;
 }
 
 /* In the rail the same disconnect button covers the status dot, so focus survives expansion.
@@ -651,28 +693,14 @@ pre {
   gap: 8px;
   flex-shrink: 0;
   height: var(--toolbar-height);
-  padding-left: 15px;
+  padding-left: 20px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-window);
 }
 
 .app--macos .toolbar {
-  padding-left: 92px;
+  padding-left: 96px;
   padding-right: 12px;
-}
-
-.toolbar__brand {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-
-.toolbar__divider {
-  width: 1px;
-  height: 16px;
-  margin: 0 6px;
-  flex-shrink: 0;
-  background: var(--border-strong);
 }
 
 .toolbar__title {

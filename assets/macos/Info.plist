@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>LSUIElement</key>
+  <true/>
   <key>NSLocalNetworkUsageDescription</key>
   <string>AirSlate PC Server 需要访问本地网络，以接收局域网内 AirSlate 设备的连接与触控笔输入。</string>
 </dict>

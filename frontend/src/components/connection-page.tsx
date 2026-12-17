@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, CircleHelp, Copy, Monitor, RefreshCw, TriangleAlert, Usb, Wifi } from 'lucide-react';
+import { Check, CircleHelp, Copy, Monitor, Network, RefreshCw, TriangleAlert, Usb } from 'lucide-react';
 import type { AppBootstrapDto, UsbStatusEvent, WirelessStatusEvent } from '../lib/tauri';
 import { setSelectedMonitor } from '../lib/tauri';
 import { cn } from '../lib/cn';
@@ -108,7 +108,7 @@ function NetworkCard(props: {
   return (
     <Card className="tile">
       <header className="tile__header">
-        <span className="tile__label"><Wifi aria-hidden="true" />局域网连接</span>
+        <span className="tile__label"><Network aria-hidden="true" />局域网连接</span>
         <div className="tile__actions">
           {ready && primary ? (
             <IconButton label={copied ? '已复制' : '复制地址'} onClick={() => void props.onCopy(primary).then((ok) => setCopiedAddress(ok ? primary : null))}>
