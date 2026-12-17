@@ -272,18 +272,15 @@ pre {
 .sidebar__header {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   height: 34px;
   margin-bottom: 6px;
-  padding: 0 4px 0 11px;
+  padding: 0 4px;
   flex-shrink: 0;
-  transition: padding-left 180ms var(--ease), padding-right 180ms var(--ease), gap 180ms var(--ease);
 }
 
 .sidebar--rail .sidebar__header {
   gap: 0;
-  padding-right: 5px;
-  padding-left: 4px;
 }
 
 .sidebar__brand {

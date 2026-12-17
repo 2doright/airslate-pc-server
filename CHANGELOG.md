@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Unreleased
+
+- adjust macOS `trafficLightPosition.y` to `26` to align with the 48px top bar and native window controls
+- place the sidebar collapse toggle on the left of the brand name so it stays stationary across expand/collapse, and remove the "模式" group heading from the sidebar
+
 ## 2.1.2 - 2026-12-17
 
 - center macOS overlay traffic lights inside the 48px top bar (`trafficLightPosition.y = 32`)

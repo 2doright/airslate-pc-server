@@ -167,7 +167,6 @@ export function Shell(props: {
             onBlurCapture={onFocusChange}
           >
             <div className="sidebar__header">
-              <span className="sidebar__brand" aria-hidden={rail || undefined}>{props.brandName}</span>
               <button
                 type="button"
                 className="sidebar-toggle-button"
@@ -178,6 +177,7 @@ export function Shell(props: {
               >
                 {pinned ? <PanelLeftClose aria-hidden="true" /> : <PanelLeftOpen aria-hidden="true" />}
               </button>
+              <span className="sidebar__brand" aria-hidden={rail || undefined}>{props.brandName}</span>
             </div>
             <nav className="sidebar__nav" aria-label="主导航">
               {props.navGroups.map((group, index) => (
