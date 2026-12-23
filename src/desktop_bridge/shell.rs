@@ -270,8 +270,8 @@ fn create_tray(app: &AppHandle) -> tauri::Result<()> {
     // The tray has its own artwork: the app icon's margins leave the glyph too small next to
     // other tray icons.
     #[cfg(not(target_os = "macos"))]
-    let builder = TrayIconBuilder::with_id("main-tray")
-        .icon(tauri::include_image!("assets/icons/tray.png"));
+    let builder =
+        TrayIconBuilder::with_id("main-tray").icon(tauri::include_image!("assets/icons/tray.png"));
     let builder = builder
         .menu(&menu)
         .show_menu_on_left_click(false)
