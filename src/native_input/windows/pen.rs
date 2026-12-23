@@ -721,7 +721,7 @@ fn next_timestamp(sampled: u64, last: u64, now: u64, window_ticks: u64) -> u64 {
 }
 
 fn virtual_screen_pixel_location(command: &PenInjectionCommand) -> POINT {
-    let pixel = super::desktop_pixel(command);
+    let pixel = super::desktop_pixel(command.x, command.y);
     // InjectSyntheticPointerInput uses coordinates relative to the virtual screen's top-left,
     // while the input pipeline uses desktop coordinates returned by GetMonitorInfoW.
     // SAFETY: GetSystemMetrics only reads process-wide system metrics and receives valid constants.

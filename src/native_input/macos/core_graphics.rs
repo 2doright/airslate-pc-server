@@ -1,4 +1,4 @@
-use std::ffi::c_void;
+use std::{ffi::c_void, ptr::NonNull};
 
 use crate::error::AppError;
 
@@ -89,6 +89,37 @@ unsafe extern "C" {
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     pub(super) fn CFRelease(cf: *const c_void);
+}
+
+/// A retained CoreGraphics event source with its own private event state, released on drop.
+pub(super) struct PrivateEventSource(NonNull<c_void>);
+
+// SAFETY: The wrapper uniquely owns one retain of a CoreFoundation event source, and event
+// sources have no thread affinity, so the source may move to another thread. The wrapper is not
+// `Sync`, so the source is never used from two threads at once.
+unsafe impl Send for PrivateEventSource {}
+
+impl PrivateEventSource {
+    pub(super) fn new() -> Result<Self, AppError> {
+        // SAFETY: `CGEventSourceCreate` receives a valid state id and returns either null or a
+        // retained event source that this wrapper takes ownership of.
+        let source = unsafe { CGEventSourceCreate(K_CG_EVENT_SOURCE_STATE_PRIVATE) };
+        NonNull::new(source).map(Self).ok_or_else(|| {
+            AppError::DesktopShell("failed to create macOS CoreGraphics event source".to_string())
+        })
+    }
+
+    pub(super) fn as_ptr(&self) -> CGEventSourceRef {
+        self.0.as_ptr()
+    }
+}
+
+impl Drop for PrivateEventSource {
+    fn drop(&mut self) {
+        // SAFETY: The source was retained by `CGEventSourceCreate` in `new` and this wrapper owns
+        // that single retain, so it is released exactly once.
+        unsafe { CFRelease(self.0.as_ptr()) };
+    }
 }
 
 pub(super) fn has_post_event_access() -> bool {

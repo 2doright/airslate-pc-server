@@ -76,7 +76,6 @@ export interface AppBootstrapDto {
   preemptPreviousStroke: boolean;
   preciseAnchorCorrectionEnabled: boolean;
   pointerOutput: PointerOutput;
-  pointerOutputSupported: boolean;
   wiredConnectionEnabled: boolean;
   usbInterface: string;
   ipv4Values: string[];
