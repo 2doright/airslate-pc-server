@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- extend the Pen page's "鼠标输出模式" to macOS (plain CoreGraphics mouse events) and Linux (a uinput absolute-pointer device on X11 and Wayland, created at startup next to the virtual tablet so switching modes never drops the first stroke), with the same immediate switching as Windows; pen/mouse switching and the left-button state machine are now shared by all three platforms, and a failed button release stays recorded as held so it is retried
+- extend the Pen page's "鼠标输出模式" to macOS (plain CoreGraphics mouse events) and Linux (a uinput absolute-pointer device on X11 and Wayland, created at startup next to the virtual tablet so switching modes never drops the first stroke), with the same immediate switching as Windows; pen/mouse switching and the left-button state machine are now shared by all three platforms, and a mode switch completes only after the previous output has lifted the pen or released the button, retrying a failed lift or release on the next pen input instead of leaving it held
 
 ## 2.1.3 - 2026-12-17
 

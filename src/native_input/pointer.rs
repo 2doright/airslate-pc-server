@@ -15,8 +15,9 @@ use crate::{
 
 /// The mouse output of a platform.
 pub(super) trait MousePointerBackend: PenInjector {
-    /// Releases the left button if it is held, without moving the cursor.
-    fn cancel_active(&self);
+    /// Releases the left button if it is held, without moving the cursor. An error means the
+    /// button is still held.
+    fn cancel_active(&self) -> Result<(), AppError>;
 }
 
 /// Creates the pen and mouse outputs of a platform.
@@ -67,7 +68,9 @@ enum ActivePointerBackend<P, M> {
 /// Routes pen commands to the pen or the mouse output selected by the pointer output setting.
 ///
 /// Only the selected output exists. A switch takes effect on the next command: the previous
-/// output first lifts the pen or releases the left button, then the new output replaces it.
+/// output first lifts the pen or releases the left button, then the new output replaces it. A
+/// failed lift or release fails the command and keeps the previous output, so the next command
+/// retries it instead of leaving the pen or the button held.
 pub(super) struct PointerOutputInjector<F: PointerBackendFactory> {
     settings: SharedInputProcessingSettings,
     factory: F,
@@ -121,19 +124,15 @@ impl<F: PointerBackendFactory> PenInjector for PointerOutputInjector<F> {
         let mut switched_to_pen = false;
         match (&mut *backend, desired) {
             (ActivePointerBackend::Pen { injector, active }, PointerOutput::Mouse) => {
-                if let Some(ctx) = active.take()
-                    && let Err(error) = injector.inject(ctx.into_cancel_command())
-                {
-                    tracing::warn!(
-                        error = %error,
-                        "failed to cancel the active pen before switching to mouse output"
-                    );
+                if let Some(ctx) = *active {
+                    injector.inject(ctx.into_cancel_command())?;
+                    *active = None;
                 }
                 let mouse = self.factory.create_mouse()?;
                 *backend = ActivePointerBackend::Mouse(mouse);
             }
             (ActivePointerBackend::Mouse(mouse), PointerOutput::Pen) => {
-                mouse.cancel_active();
+                mouse.cancel_active()?;
                 let pen = self.factory.create_pen()?;
                 *backend = ActivePointerBackend::Pen {
                     injector: pen,
@@ -205,6 +204,8 @@ mod tests {
         next_mouse_id: Arc<AtomicUsize>,
         fail_pen_creation: Arc<AtomicBool>,
         fail_mouse_creation: Arc<AtomicBool>,
+        fail_next_pen_inject: Arc<AtomicBool>,
+        fail_next_mouse_cancel: Arc<AtomicBool>,
     }
 
     impl TestFactory {
@@ -229,6 +230,14 @@ mod tests {
         fn set_fail_mouse_creation(&self, fail: bool) {
             self.fail_mouse_creation.store(fail, Ordering::Release);
         }
+
+        fn set_fail_next_pen_inject(&self, fail: bool) {
+            self.fail_next_pen_inject.store(fail, Ordering::Release);
+        }
+
+        fn set_fail_next_mouse_cancel(&self, fail: bool) {
+            self.fail_next_mouse_cancel.store(fail, Ordering::Release);
+        }
     }
 
     fn pixel(command: &PenInjectionCommand) -> (i32, i32) {
@@ -236,7 +245,7 @@ mod tests {
     }
 
     fn simulated_failure(what: &str) -> AppError {
-        let message = format!("simulated {what} creation failure");
+        let message = format!("simulated {what} failure");
         AppError::Io(std::io::Error::other(message))
     }
 
@@ -250,10 +259,14 @@ mod tests {
     struct FakePen {
         id: usize,
         events: Arc<Mutex<Vec<TraceEvent>>>,
+        fail_next_inject: Arc<AtomicBool>,
     }
 
     impl PenInjector for FakePen {
         fn inject(&self, command: PenInjectionCommand) -> Result<(), AppError> {
+            if self.fail_next_inject.swap(false, Ordering::AcqRel) {
+                return Err(simulated_failure("pen injection"));
+            }
             let (x, y) = pixel(&command);
             let event = TraceEvent::PenInject(self.id, command.kind, x, y);
             self.events
@@ -276,6 +289,7 @@ mod tests {
     struct FakeMouse {
         id: usize,
         events: Arc<Mutex<Vec<TraceEvent>>>,
+        fail_next_cancel: Arc<AtomicBool>,
     }
 
     impl PenInjector for FakeMouse {
@@ -291,11 +305,15 @@ mod tests {
     }
 
     impl MousePointerBackend for FakeMouse {
-        fn cancel_active(&self) {
+        fn cancel_active(&self) -> Result<(), AppError> {
+            if self.fail_next_cancel.swap(false, Ordering::AcqRel) {
+                return Err(simulated_failure("mouse release"));
+            }
             self.events
                 .lock()
                 .expect("events lock should succeed")
                 .push(TraceEvent::MouseCancelActive(self.id));
+            Ok(())
         }
     }
 
@@ -314,25 +332,27 @@ mod tests {
 
         fn create_pen(&self) -> Result<Self::Pen, AppError> {
             if self.fail_pen_creation.swap(false, Ordering::AcqRel) {
-                return Err(simulated_failure("pen device"));
+                return Err(simulated_failure("pen device creation"));
             }
             let id = self.next_pen_id.fetch_add(1, Ordering::Relaxed) + 1;
             self.push(TraceEvent::PenCreated(id));
             Ok(FakePen {
                 id,
                 events: self.events.clone(),
+                fail_next_inject: self.fail_next_pen_inject.clone(),
             })
         }
 
         fn create_mouse(&self) -> Result<Self::Mouse, AppError> {
             if self.fail_mouse_creation.swap(false, Ordering::AcqRel) {
-                return Err(simulated_failure("mouse device"));
+                return Err(simulated_failure("mouse device creation"));
             }
             let id = self.next_mouse_id.fetch_add(1, Ordering::Relaxed) + 1;
             self.push(TraceEvent::MouseCreated(id));
             Ok(FakeMouse {
                 id,
                 events: self.events.clone(),
+                fail_next_cancel: self.fail_next_mouse_cancel.clone(),
             })
         }
     }
@@ -503,6 +523,71 @@ mod tests {
                 TraceEvent::MouseCreated(1),
                 TraceEvent::PenDropped(1),
                 TraceEvent::MouseInject(1, PenInjectionCommandKind::Update, 30, 40),
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_pen_cancel_keeps_the_pen_until_the_cancel_succeeds() {
+        let settings = Arc::new(InputProcessingSettings::default());
+        let factory = TestFactory::default();
+        let injector = new_injector(&settings, &factory);
+
+        injector
+            .inject(command(PenInjectionCommandKind::Down, 10, 20, true, true))
+            .expect("pen down");
+
+        settings.set_pointer_output(PointerOutput::Mouse);
+        factory.set_fail_next_pen_inject(true);
+        let failed = command(PenInjectionCommandKind::Update, 20, 30, true, true);
+        assert!(injector.inject(failed).is_err());
+
+        injector
+            .inject(command(PenInjectionCommandKind::Update, 30, 40, true, true))
+            .expect("retried cancel then mouse update");
+
+        assert_eq!(
+            factory.events(),
+            vec![
+                TraceEvent::PenCreated(1),
+                TraceEvent::PenInject(1, PenInjectionCommandKind::Down, 10, 20),
+                TraceEvent::PenInject(1, PenInjectionCommandKind::Cancel, 10, 20),
+                TraceEvent::MouseCreated(1),
+                TraceEvent::PenDropped(1),
+                TraceEvent::MouseInject(1, PenInjectionCommandKind::Update, 30, 40),
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_mouse_release_keeps_the_mouse_until_the_release_succeeds() {
+        let settings = Arc::new(InputProcessingSettings::default());
+        settings.set_pointer_output(PointerOutput::Mouse);
+        let factory = TestFactory::default();
+        let injector = new_injector(&settings, &factory);
+
+        injector
+            .inject(command(PenInjectionCommandKind::Down, 10, 20, true, true))
+            .expect("mouse down");
+
+        settings.set_pointer_output(PointerOutput::Pen);
+        factory.set_fail_next_mouse_cancel(true);
+        let failed = command(PenInjectionCommandKind::Update, 20, 30, true, true);
+        assert!(injector.inject(failed).is_err());
+
+        injector
+            .inject(command(PenInjectionCommandKind::Down, 30, 40, true, true))
+            .expect("retried release then pen down");
+
+        assert_eq!(
+            factory.events(),
+            vec![
+                TraceEvent::MouseCreated(1),
+                TraceEvent::MouseInject(1, PenInjectionCommandKind::Down, 10, 20),
+                TraceEvent::MouseCancelActive(1),
+                TraceEvent::PenCreated(1),
+                TraceEvent::MouseDropped(1),
+                TraceEvent::PenInject(1, PenInjectionCommandKind::Down, 30, 40),
             ]
         );
     }

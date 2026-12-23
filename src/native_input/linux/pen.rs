@@ -39,15 +39,20 @@ impl PenInjector for LinuxPenInjector {
             .proximity
             .lock()
             .map_err(|_| AppError::StatePoisoned("linux_pen_injector"))?;
-        let events = proximity.build_events(&command, &geometry);
+        // The proximity transition is recorded only once the tablet accepted the frame, so a
+        // failed write is retried by the next command.
+        let mut next = *proximity;
+        let events = next.build_events(&command, &geometry);
         self.device
-            .write(&events, "failed to write virtual tablet events")
+            .write(&events, "failed to write virtual tablet events")?;
+        *proximity = next;
+        Ok(())
     }
 }
 
 /// Tracks whether BTN_TOOL_PEN is currently asserted so proximity transitions are
 /// emitted exactly once, mirroring the macOS backend's proximity state machine.
-#[derive(Default)]
+#[derive(Debug, Clone, Copy, Default)]
 struct ProximityState {
     in_proximity: bool,
 }

@@ -126,15 +126,13 @@ impl<B: MouseBackend> MouseState<B> {
         Ok(())
     }
 
-    /// Releases a held button best-effort. A failed release keeps the button recorded as held,
-    /// so the next cancel or the drop retries it.
-    fn release_if_held(&mut self) {
+    /// Releases a held button. A failed release keeps the button recorded as held, so the next
+    /// cancel or the drop retries it.
+    fn release_if_held(&mut self) -> Result<(), AppError> {
         if !self.held {
-            return;
+            return Ok(());
         }
-        if let Err(error) = self.apply(MouseTransition::release()) {
-            tracing::warn!(error = %error, "failed to release the emulated left mouse button");
-        }
+        self.apply(MouseTransition::release())
     }
 }
 
@@ -150,20 +148,20 @@ impl<B: MouseBackend> PenInjector for MouseInjector<B> {
 }
 
 impl<B: MouseBackend> MousePointerBackend for MouseInjector<B> {
-    fn cancel_active(&self) {
+    fn cancel_active(&self) -> Result<(), AppError> {
         self.state
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .release_if_held();
+            .map_err(|_| AppError::StatePoisoned("mouse_injector"))?
+            .release_if_held()
     }
 }
 
 impl<B: MouseBackend> Drop for MouseInjector<B> {
     fn drop(&mut self) {
-        self.state
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner)
-            .release_if_held();
+        let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
+        if let Err(error) = state.release_if_held() {
+            tracing::warn!(error = %error, "failed to release the emulated left mouse button");
+        }
     }
 }
 
@@ -422,7 +420,7 @@ mod tests {
             injector
                 .inject(command(PenInjectionCommandKind::Down, 100, 200, true))
                 .expect("down should succeed");
-            injector.cancel_active();
+            injector.cancel_active().expect("release should succeed");
         }
 
         assert_eq!(
@@ -443,7 +441,7 @@ mod tests {
                 .inject(command(PenInjectionCommandKind::Down, 100, 200, true))
                 .expect("down should succeed");
             backend.set_fail_next(true);
-            injector.cancel_active();
+            assert!(injector.cancel_active().is_err());
         }
 
         // The failed cancel left the button held, so the drop released it.
