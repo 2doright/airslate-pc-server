@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## Unreleased
+## 2.1.4 - 2026-12-23
 
 - extend the Pen page's "鼠标输出模式" to macOS (plain CoreGraphics mouse events) and Linux (a uinput absolute-pointer device on X11 and Wayland, created at startup next to the virtual tablet so switching modes never drops the first stroke), with the same immediate switching as Windows; pen/mouse switching and the left-button state machine are now shared by all three platforms, and a mode switch completes only after the previous output has lifted the pen or released the button, retrying a failed lift or release on the next pen input instead of leaving it held
 - show a black-and-clear template icon in the macOS menu bar so the system tints it for light and dark menu bars and the selected state, sized for the 18 pt status item on Retina displays; Windows and Linux keep the colored tray icon
