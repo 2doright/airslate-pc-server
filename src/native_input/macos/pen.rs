@@ -8,22 +8,21 @@ use crate::{
 use super::core_graphics::{
     CFRelease, CGEventCreate, CGEventCreateMouseEvent, CGEventPost, CGEventRef,
     CGEventSetDoubleValueField, CGEventSetFlags, CGEventSetIntegerValueField, CGEventSetLocation,
-    CGEventSetType, CGEventSourceCreate, CGEventSourceFlagsState, CGEventSourceRef, CGPoint,
-    K_CG_EVENT_FIELD_MOUSE_EVENT_BUTTON_NUMBER, K_CG_EVENT_FIELD_MOUSE_EVENT_DELTA_X,
-    K_CG_EVENT_FIELD_MOUSE_EVENT_DELTA_Y, K_CG_EVENT_FIELD_MOUSE_EVENT_PRESSURE,
-    K_CG_EVENT_FIELD_MOUSE_EVENT_SUBTYPE, K_CG_EVENT_FIELD_TABLET_DEVICE_ID,
-    K_CG_EVENT_FIELD_TABLET_POINT_BUTTONS, K_CG_EVENT_FIELD_TABLET_POINT_PRESSURE,
-    K_CG_EVENT_FIELD_TABLET_POINT_X, K_CG_EVENT_FIELD_TABLET_POINT_Y,
-    K_CG_EVENT_FIELD_TABLET_PROXIMITY_CAPABILITY_MASK, K_CG_EVENT_FIELD_TABLET_PROXIMITY_DEVICE_ID,
-    K_CG_EVENT_FIELD_TABLET_PROXIMITY_ENTER_PROXIMITY,
+    CGEventSetType, CGEventSourceFlagsState, CGPoint, K_CG_EVENT_FIELD_MOUSE_EVENT_BUTTON_NUMBER,
+    K_CG_EVENT_FIELD_MOUSE_EVENT_DELTA_X, K_CG_EVENT_FIELD_MOUSE_EVENT_DELTA_Y,
+    K_CG_EVENT_FIELD_MOUSE_EVENT_PRESSURE, K_CG_EVENT_FIELD_MOUSE_EVENT_SUBTYPE,
+    K_CG_EVENT_FIELD_TABLET_DEVICE_ID, K_CG_EVENT_FIELD_TABLET_POINT_BUTTONS,
+    K_CG_EVENT_FIELD_TABLET_POINT_PRESSURE, K_CG_EVENT_FIELD_TABLET_POINT_X,
+    K_CG_EVENT_FIELD_TABLET_POINT_Y, K_CG_EVENT_FIELD_TABLET_PROXIMITY_CAPABILITY_MASK,
+    K_CG_EVENT_FIELD_TABLET_PROXIMITY_DEVICE_ID, K_CG_EVENT_FIELD_TABLET_PROXIMITY_ENTER_PROXIMITY,
     K_CG_EVENT_FIELD_TABLET_PROXIMITY_POINTER_TYPE,
     K_CG_EVENT_FIELD_TABLET_PROXIMITY_VENDOR_POINTER_TYPE, K_CG_EVENT_FIELD_TABLET_TILT_X,
     K_CG_EVENT_FIELD_TABLET_TILT_Y, K_CG_EVENT_LEFT_MOUSE_DOWN, K_CG_EVENT_LEFT_MOUSE_DRAGGED,
     K_CG_EVENT_LEFT_MOUSE_UP, K_CG_EVENT_MOUSE_MOVED, K_CG_EVENT_SOURCE_STATE_HID_SYSTEM_STATE,
-    K_CG_EVENT_SOURCE_STATE_PRIVATE, K_CG_EVENT_TABLET_PROXIMITY, K_CG_HID_EVENT_TAP,
-    K_CG_MOUSE_BUTTON_LEFT, K_CG_MOUSE_EVENT_SUBTYPE_TABLET_POINT,
-    K_CG_MOUSE_EVENT_SUBTYPE_TABLET_PROXIMITY, MACOS_TABLET_DEVICE_ID, NS_POINTING_DEVICE_TYPE_PEN,
-    WACOM_CAPABILITY_MASK, WACOM_VENDOR_POINTER_TYPE_GENERAL_STYLUS, ensure_post_event_access,
+    K_CG_EVENT_TABLET_PROXIMITY, K_CG_HID_EVENT_TAP, K_CG_MOUSE_BUTTON_LEFT,
+    K_CG_MOUSE_EVENT_SUBTYPE_TABLET_POINT, K_CG_MOUSE_EVENT_SUBTYPE_TABLET_PROXIMITY,
+    MACOS_TABLET_DEVICE_ID, NS_POINTING_DEVICE_TYPE_PEN, PrivateEventSource, WACOM_CAPABILITY_MASK,
+    WACOM_VENDOR_POINTER_TYPE_GENERAL_STYLUS, ensure_post_event_access,
 };
 
 pub(super) struct MacosPenInjector {
@@ -49,30 +48,16 @@ impl PenInjector for MacosPenInjector {
 }
 
 struct MacosTabletState {
-    event_source: CGEventSourceRef,
+    event_source: PrivateEventSource,
     is_contact: bool,
     last_point: Option<CGPoint>,
     is_in_proximity: bool,
 }
 
-// SAFETY: `MacosTabletState` exclusively owns its retained `CGEventSourceRef`. CoreGraphics event
-// sources have no thread affinity, and every access is serialized through `MacosPenInjector`'s
-// mutex, so moving the state to another thread cannot create concurrent access or double release.
-unsafe impl Send for MacosTabletState {}
-
 impl MacosTabletState {
     fn new() -> Result<Self, AppError> {
-        // SAFETY: The returned retained CoreGraphics object is exclusively owned by this state and
-        // released in `Drop`.
-        let event_source = unsafe { CGEventSourceCreate(K_CG_EVENT_SOURCE_STATE_PRIVATE) };
-        if event_source.is_null() {
-            return Err(AppError::DesktopShell(
-                "failed to create macOS CoreGraphics event source".to_string(),
-            ));
-        }
-
         Ok(Self {
-            event_source,
+            event_source: PrivateEventSource::new()?,
             is_contact: false,
             last_point: None,
             is_in_proximity: false,
@@ -93,7 +78,12 @@ impl MacosTabletState {
         // SAFETY: `event_source` is valid for the lifetime of this state and `point` is a
         // correctly laid out CoreGraphics CGPoint value.
         let event = unsafe {
-            CGEventCreateMouseEvent(self.event_source, event_type, point, K_CG_MOUSE_BUTTON_LEFT)
+            CGEventCreateMouseEvent(
+                self.event_source.as_ptr(),
+                event_type,
+                point,
+                K_CG_MOUSE_BUTTON_LEFT,
+            )
         };
         if event.is_null() {
             return Err(AppError::DesktopShell(
@@ -175,7 +165,7 @@ impl MacosTabletState {
 
     fn post_proximity_event(&self, entering: bool) -> Result<(), AppError> {
         // SAFETY: `event_source` is a valid retained CoreGraphics event source.
-        let event = unsafe { CGEventCreate(self.event_source) };
+        let event = unsafe { CGEventCreate(self.event_source.as_ptr()) };
         if event.is_null() {
             return Err(AppError::DesktopShell(
                 "failed to create macOS tablet proximity event".to_string(),
@@ -272,14 +262,10 @@ impl MacosTabletState {
 
 impl Drop for MacosTabletState {
     fn drop(&mut self) {
+        // The event source field is released after this body, so it is still valid here.
         if self.is_in_proximity {
             let _ = self.post_proximity_event(false);
             self.is_in_proximity = false;
-        }
-        if !self.event_source.is_null() {
-            // SAFETY: `event_source` is the retained object created in `new` and is released
-            // exactly once during drop.
-            unsafe { CFRelease(self.event_source) };
         }
     }
 }

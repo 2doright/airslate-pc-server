@@ -48,7 +48,6 @@ impl InputProcessingSettings {
         }
     }
 
-    #[cfg(any(windows, test))]
     pub fn pointer_output(&self) -> PointerOutput {
         PointerOutput::try_from(self.pointer_output.load(Ordering::Acquire))
             .expect("runtime pointer output should be a valid mode")

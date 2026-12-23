@@ -54,22 +54,20 @@ export function PenPage(props: {
             )}
           />
         </Card>
-        {data.pointerOutputSupported ? (
-          <Card className="list">
-            <Row
-              title="鼠标输出模式"
-              description="部分应用只读取鼠标事件，无法接收 Windows Ink 笔输入。开启后改用绝对坐标鼠标事件，立即生效；开启期间压感不可用。"
-              control={(
-                <Switch
-                  ariaLabel="鼠标输出模式"
-                  checked={data.pointerOutput === 'mouse'}
-                  disabled={busyKey === 'pointer-output'}
-                  onChange={(enabled) => void runAction('pointer-output', () => setPointerOutput(enabled ? 'mouse' : 'pen'))}
-                />
-              )}
-            />
-          </Card>
-        ) : null}
+        <Card className="list">
+          <Row
+            title="鼠标输出模式"
+            description="部分应用只读取鼠标事件，无法接收笔输入。开启后改用绝对坐标鼠标事件，立即生效；开启期间压感不可用。"
+            control={(
+              <Switch
+                ariaLabel="鼠标输出模式"
+                checked={data.pointerOutput === 'mouse'}
+                disabled={busyKey === 'pointer-output'}
+                onChange={(enabled) => void runAction('pointer-output', () => setPointerOutput(enabled ? 'mouse' : 'pen'))}
+              />
+            )}
+          />
+        </Card>
       </Section>
 
       <Section title="降低延迟" description="在高频连续输入时，按需减少积压或优先处理新笔迹。">

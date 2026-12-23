@@ -1,11 +1,6 @@
-use std::fs::File;
+use input_linux::{AbsoluteAxis, AbsoluteInfoSetup, EventKind, InputId, Key, sys};
 
-use input_linux::{
-    AbsoluteAxis, AbsoluteInfo, AbsoluteInfoSetup, EventKind, InputId, Key, sys,
-    uinput::UInputHandle,
-};
-
-use super::super::{AXIS_MAX, io_error};
+use super::super::{AXIS_MAX, UinputDevice, abs_setup, io_error, open_uinput};
 use crate::error::AppError;
 
 /// Wacom USB identity. libwacom's udev hwdb matches vendor 0x056A / product 0x0084 and
@@ -28,13 +23,8 @@ const AXIS_RESOLUTION: i32 = 100;
 pub(super) const TILT_MIN: i32 = -64;
 pub(super) const TILT_MAX: i32 = 64;
 
-pub(super) fn create_tablet() -> Result<UInputHandle<File>, AppError> {
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/uinput")
-        .map_err(|error| io_error("failed to open /dev/uinput", error))?;
-    let device = UInputHandle::new(file);
+pub(in crate::native_input::linux) fn create_tablet() -> Result<UinputDevice, AppError> {
+    let device = open_uinput()?;
 
     device
         .set_evbit(EventKind::Key)
@@ -75,7 +65,7 @@ pub(super) fn create_tablet() -> Result<UInputHandle<File>, AppError> {
         .create(&id, TABLET_NAME.as_bytes(), 0, &tablet_axes())
         .map_err(|error| io_error("failed to create the virtual tablet device", error))?;
 
-    Ok(device)
+    Ok(UinputDevice::new(device))
 }
 
 /// Axis setup table for the virtual tablet. Split out from `create_tablet` so
@@ -91,20 +81,6 @@ fn tablet_axes() -> [AbsoluteInfoSetup; 5] {
         abs_setup(AbsoluteAxis::TiltX, TILT_MIN, TILT_MAX, 0),
         abs_setup(AbsoluteAxis::TiltY, TILT_MIN, TILT_MAX, 0),
     ]
-}
-
-fn abs_setup(axis: AbsoluteAxis, minimum: i32, maximum: i32, resolution: i32) -> AbsoluteInfoSetup {
-    AbsoluteInfoSetup {
-        axis,
-        info: AbsoluteInfo {
-            value: 0,
-            minimum,
-            maximum,
-            fuzz: 0,
-            flat: 0,
-            resolution,
-        },
-    }
 }
 
 #[cfg(test)]

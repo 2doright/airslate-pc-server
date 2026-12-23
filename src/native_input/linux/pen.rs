@@ -1,73 +1,58 @@
-use std::{fs::File, sync::Mutex};
+use std::sync::{Arc, Mutex};
 
-use input_linux::{AbsoluteAxis, EventKind, Key, sys, uinput::UInputHandle};
+use input_linux::{AbsoluteAxis, Key, sys};
 
-use super::{ScreenGeometry, event, syn_event, write_events};
+use super::{ScreenGeometry, UinputDevice, abs_event, key_event, syn_event};
 use crate::{
     error::AppError,
     input_pipeline::{PenInjectionCommand, PenInjectionCommandKind, PenInjector},
     workspace::WorkspaceService,
 };
-use device::{TILT_MAX, TILT_MIN, create_tablet};
+use device::{TILT_MAX, TILT_MIN};
+
+pub(super) use device::create_tablet;
 
 mod device;
 
+/// Pen output through the virtual tablet, tracking the tool-proximity state the kernel
+/// requires.
 pub(super) struct LinuxPenInjector {
     workspace: WorkspaceService,
-    state: Mutex<PenState>,
+    device: Arc<UinputDevice>,
+    proximity: Mutex<ProximityState>,
 }
 
 impl LinuxPenInjector {
-    pub(super) fn new(workspace: WorkspaceService) -> Result<Self, AppError> {
-        Ok(Self {
+    pub(super) fn new(workspace: WorkspaceService, device: Arc<UinputDevice>) -> Self {
+        Self {
             workspace,
-            state: Mutex::new(PenState::new()?),
-        })
+            device,
+            proximity: Mutex::new(ProximityState::default()),
+        }
     }
 }
 
 impl PenInjector for LinuxPenInjector {
     fn inject(&self, command: PenInjectionCommand) -> Result<(), AppError> {
         let geometry = ScreenGeometry::from_workspace(&self.workspace)?;
-        let mut state = self
-            .state
+        let mut proximity = self
+            .proximity
             .lock()
             .map_err(|_| AppError::StatePoisoned("linux_pen_injector"))?;
-        let events = state.proximity.build_events(&command, &geometry);
-        write_events(
-            &state.device,
-            &events,
-            "failed to write virtual tablet events",
-        )
-    }
-}
-
-/// Owns the virtual tablet device and the tool-proximity state the kernel requires.
-struct PenState {
-    device: UInputHandle<File>,
-    proximity: ProximityState,
-}
-
-impl PenState {
-    fn new() -> Result<Self, AppError> {
-        Ok(Self {
-            device: create_tablet()?,
-            proximity: ProximityState::default(),
-        })
-    }
-}
-
-impl Drop for PenState {
-    fn drop(&mut self) {
-        // The kernel keeps the virtual device registered until UI_DEV_DESTROY; closing
-        // the fd alone only releases the handle.
-        let _ = self.device.dev_destroy();
+        // The proximity transition is recorded only once the tablet accepted the frame, so a
+        // failed write is retried by the next command.
+        let mut next = *proximity;
+        let events = next.build_events(&command, &geometry);
+        self.device
+            .write(&events, "failed to write virtual tablet events")?;
+        *proximity = next;
+        Ok(())
     }
 }
 
 /// Tracks whether BTN_TOOL_PEN is currently asserted so proximity transitions are
 /// emitted exactly once, mirroring the macOS backend's proximity state machine.
-#[derive(Default)]
+#[derive(Debug, Clone, Copy, Default)]
 struct ProximityState {
     in_proximity: bool,
 }
@@ -138,17 +123,11 @@ fn push_pen_axes(
     ));
 }
 
-fn key_event(key: Key, value: i32) -> sys::input_event {
-    event(EventKind::Key, key.code(), value)
-}
-
-fn abs_event(axis: AbsoluteAxis, value: i32) -> sys::input_event {
-    event(EventKind::Absolute, axis.code(), value)
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
+
+    use input_linux::EventKind;
 
     use super::*;
 

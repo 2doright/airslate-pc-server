@@ -2,7 +2,10 @@ use std::{fs::File, sync::Mutex};
 
 use input_linux::{AbsoluteAxis, EventKind, InputId, Key, RelativeAxis, sys, uinput::UInputHandle};
 
-use super::{AXIS_MAX, ScreenGeometry, event, io_error, syn_event, write_events};
+use super::{
+    AXIS_MAX, ScreenGeometry, abs_event, abs_setup, event, io_error, key_event, open_uinput,
+    syn_event, write_events,
+};
 use crate::{
     error::AppError,
     shortcut::{ShortcutCommand, ShortcutExecutor},
@@ -90,12 +93,7 @@ impl Drop for ShortcutDevice {
 }
 
 fn create_keyboard_device() -> Result<UInputHandle<File>, AppError> {
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/uinput")
-        .map_err(|error| io_error("failed to open /dev/uinput", error))?;
-    let device = UInputHandle::new(file);
+    let device = open_uinput()?;
 
     device
         .set_evbit(EventKind::Key)
@@ -136,28 +134,14 @@ fn create_keyboard_device() -> Result<UInputHandle<File>, AppError> {
         version: KEYBOARD_VERSION,
     };
     let axes = [
-        abs_setup(AbsoluteAxis::X, 0, AXIS_MAX),
-        abs_setup(AbsoluteAxis::Y, 0, AXIS_MAX),
+        abs_setup(AbsoluteAxis::X, 0, AXIS_MAX, 0),
+        abs_setup(AbsoluteAxis::Y, 0, AXIS_MAX, 0),
     ];
     device
         .create(&id, KEYBOARD_NAME.as_bytes(), 0, &axes)
         .map_err(|error| io_error("failed to create the virtual keyboard device", error))?;
 
     Ok(device)
-}
-
-fn abs_setup(axis: AbsoluteAxis, minimum: i32, maximum: i32) -> input_linux::AbsoluteInfoSetup {
-    input_linux::AbsoluteInfoSetup {
-        axis,
-        info: input_linux::AbsoluteInfo {
-            value: 0,
-            minimum,
-            maximum,
-            fuzz: 0,
-            flat: 0,
-            resolution: 0,
-        },
-    }
 }
 
 fn key_capabilities() -> Vec<Key> {
@@ -229,14 +213,6 @@ fn build_events(
         }
     }
     Ok(events)
-}
-
-fn key_event(key: Key, value: i32) -> sys::input_event {
-    event(EventKind::Key, key.code(), value)
-}
-
-fn abs_event(axis: AbsoluteAxis, value: i32) -> sys::input_event {
-    event(EventKind::Absolute, axis.code(), value)
 }
 
 fn rel_event(axis: RelativeAxis, value: i32) -> sys::input_event {

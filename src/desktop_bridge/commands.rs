@@ -466,16 +466,11 @@ fn set_autostart_enabled(app: &AppHandle, enabled: bool) -> Result<(), String> {
 }
 
 fn parse_pointer_output(output: &str) -> Result<PointerOutput, String> {
-    let parsed = match output {
-        "pen" => PointerOutput::Pen,
-        "mouse" => PointerOutput::Mouse,
-        _ => return Err(format!("未知的笔输入输出模式：{output}")),
-    };
-    #[cfg(not(windows))]
-    if parsed == PointerOutput::Mouse {
-        return Err("鼠标输出模式仅支持 Windows 平台".to_string());
+    match output {
+        "pen" => Ok(PointerOutput::Pen),
+        "mouse" => Ok(PointerOutput::Mouse),
+        _ => Err(format!("未知的笔输入输出模式：{output}")),
     }
-    Ok(parsed)
 }
 
 fn parse_update_channel(channel: &str) -> Result<UpdateChannel, String> {
@@ -505,14 +500,9 @@ mod tests {
     }
 
     #[test]
-    fn parse_pointer_output_accepts_pen_and_enforces_platform_support_for_mouse() {
+    fn parse_pointer_output_accepts_pen_and_mouse() {
         assert_eq!(parse_pointer_output("pen"), Ok(PointerOutput::Pen));
-        assert!(parse_pointer_output("invalid").is_err());
-
-        #[cfg(windows)]
         assert_eq!(parse_pointer_output("mouse"), Ok(PointerOutput::Mouse));
-
-        #[cfg(not(windows))]
-        assert!(parse_pointer_output("mouse").is_err());
+        assert!(parse_pointer_output("invalid").is_err());
     }
 }

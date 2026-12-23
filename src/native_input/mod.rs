@@ -9,6 +9,8 @@ use crate::{
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+mod mouse;
+mod pointer;
 #[cfg(windows)]
 mod windows;
 
@@ -19,20 +21,13 @@ use macos as platform;
 #[cfg(windows)]
 use windows as platform;
 
+/// Creates the pen injector, which emits pen or mouse output as the pointer output setting
+/// selects at the time of each command.
 pub fn create_pen_injector(
     workspace: &WorkspaceService,
     input_processing_settings: SharedInputProcessingSettings,
 ) -> Result<Arc<dyn PenInjector>, AppError> {
-    #[cfg(windows)]
-    {
-        windows::create_pen_injector(workspace, input_processing_settings)
-    }
-
-    #[cfg(not(windows))]
-    {
-        let _ = input_processing_settings;
-        platform::create_pen_injector(workspace)
-    }
+    platform::create_pen_injector(workspace, input_processing_settings)
 }
 
 pub fn create_shortcut_executor(workspace: &WorkspaceService) -> Arc<dyn ShortcutExecutor> {
