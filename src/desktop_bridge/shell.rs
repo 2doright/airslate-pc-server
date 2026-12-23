@@ -261,10 +261,18 @@ fn create_tray(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItemBuilder::with_id(TRAY_QUIT_ID, "退出程序").build(app)?;
     let menu = MenuBuilder::new(app).items(&[&open, &quit]).build()?;
 
+    // macOS menu bar extras are black-and-clear template images that the system recolors for
+    // light and dark menu bars and for the selected state.
+    #[cfg(target_os = "macos")]
+    let builder = TrayIconBuilder::with_id("main-tray")
+        .icon(tauri::include_image!("assets/icons/tray-template.png"))
+        .icon_as_template(true);
     // The tray has its own artwork: the app icon's margins leave the glyph too small next to
     // other tray icons.
+    #[cfg(not(target_os = "macos"))]
     let builder = TrayIconBuilder::with_id("main-tray")
-        .icon(tauri::include_image!("assets/icons/tray.png"))
+        .icon(tauri::include_image!("assets/icons/tray.png"));
+    let builder = builder
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
